@@ -1,7 +1,7 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.utils import timezone
-from main.models import Employee, Requisition, RequisitionItem, Item, SupplierItem
+from main.models import Employee, Requisition, RequisitionItem, Item, SupplierItem, Inventory
 import logging
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,19 @@ def create_requisition(request):
                     supplier = None
                     unit_cost = float(item.unit_cost or 0)
 
+                    # --- ADD THIS BLOCK HERE ---
+                    quantity_int = int(quantity)
+                    inventory = item.inventories.filter(branch=employee.branch).first()
+                    stock_on_hand = inventory.stock_on_hand if inventory else 0
+
+                    if quantity_int > stock_on_hand:
+                        messages.warning(
+                            request,
+                            f"Requested quantity for {item.name} exceeds stock on hand ({stock_on_hand}). Skipping item."
+                        )
+                        print(f"Skipping {item.name}: requested {quantity_int}, stock {stock_on_hand}")
+                        continue
+                    # --- END BLOCK ---
                     if supplier_id:
                         try:
                             supplier_item = SupplierItem.objects.get(

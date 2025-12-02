@@ -581,3 +581,22 @@ function openDeleteModal(requisitionId) {
 function resetDeleteForm() {
     document.getElementById('deletion_reason').value = '';
 }
+
+document.getElementById('stockFilter').addEventListener('change', function() {
+    const stockStatus = this.value; // 'all', 'in', 'out'
+
+    document.querySelectorAll('.requisition-row').forEach(function(row) {
+        let showRow = true;
+
+        if (stockStatus !== 'all') {
+            // Check each item in the row
+            const rowItems = row.querySelectorAll('[data-stock]'); // we will add data-stock attribute
+            showRow = Array.from(rowItems).some(item => {
+                const stock = parseFloat(item.getAttribute('data-stock'));
+                return stockStatus === 'in' ? stock > 0 : stock <= 0;
+            });
+        }
+
+        row.style.display = showRow ? '' : 'none';
+    });
+});

@@ -728,9 +728,9 @@ def staff_dashboard(request):
     # Small refactor: reuse helper for employee lookup
     employee, branch_name = get_employee_from_session(request)
 
-    # Get document data - FIXED: use uploaded_at instead of created_at
+    # Get document data
     from ..models import Document
-    documents = Document.objects.all().order_by('-uploaded_at')[:50]  # Use uploaded_at instead of created_at
+    documents = Document.objects.all().order_by('-uploaded_at')[:50]
     pending_documents = Document.objects.filter(doc_status="For Review")
     
     # Document category choices
@@ -743,16 +743,70 @@ def staff_dashboard(request):
     if employee:
         try:
             branch_name = employee.branch.name
-            items = Item.objects.filter(models.Q(status='Approved') | models.Q(is_active=True)).distinct()
+            print(f"DEBUG: Employee found: {employee.first_name} {employee.last_name}")
+            print(f"DEBUG: Branch: {employee.branch.name} (ID: {employee.branch.branch_id})")
+            
+            # Get items
+            items = Item.objects.filter(
+                models.Q(status='Approved') | models.Q(is_active=True)
+            ).distinct()
+            print(f"DEBUG: Found {items.count()} items")
+            
             categories = Category.objects.all()
             suppliers = Supplier.objects.filter(is_active=True)
 
+            # Get supplier items that this branch has purchased before
+            from django.db.models import Exists, OuterRef
+            
             supplier_items = SupplierItem.objects.filter(
                 is_active=True,
                 supplier__is_active=True
-            ).select_related('item', 'item__category').values(
-                'supplier_id', 'item_id', 'item__name', 'item__unit', 'item__unit_cost', 'item__category__name'
-            )
+            ).annotate(
+                # Check if this item has been purchased by this branch before
+                has_branch_purchase=Exists(
+                    PurchaseOrderItem.objects.filter(
+                        purchase_order__branch=employee.branch,
+                        item_id=OuterRef('item_id'),
+                        purchase_order__supplier_id=OuterRef('supplier_id')
+                    )
+                )
+            ).filter(has_branch_purchase=True).select_related('item', 'item__category')
+            
+            print(f"DEBUG: Found {supplier_items.count()} supplier items purchased by this branch")
+            
+            # Format supplier items with stock information
+            supplier_items_data = []
+            for si in supplier_items:
+                # Get stock for this specific branch
+                try:
+                    inventory = Inventory.objects.get(
+                        item_id=si.item_id,
+                        branch=employee.branch
+                    )
+                    stock_on_hand = inventory.stock_on_hand
+                    stock_status = str(stock_on_hand)  # Show actual number
+                    print(f"DEBUG: Item {si.item_id} ({si.item.name}) has inventory: {stock_on_hand}")
+                except Inventory.DoesNotExist:
+                    stock_on_hand = 0
+                    stock_status = "No stock for this branch"
+                    print(f"DEBUG: Item {si.item_id} ({si.item.name}) has NO inventory record for this branch")
+                
+                supplier_items_data.append({
+                    'supplier_id': si.supplier_id,
+                    'item_id': si.item_id,
+                    'item__name': si.item.name,
+                    'item__unit': si.item.unit,
+                    'item__unit_cost': str(si.unit_cost or si.item.unit_cost or 0),
+                    'item__category__name': si.item.category.name if si.item.category else '',
+                    'stock_on_hand': stock_on_hand,
+                    'stock_display': stock_status,
+                    'has_inventory': stock_on_hand > 0
+                })
+
+            # Debug output
+            print(f"\nDEBUG: First 5 supplier items in data:")
+            for i, item_data in enumerate(supplier_items_data[:5]):
+                print(f"  {i+1}. {item_data['item__name']}: stock_on_hand = {item_data['stock_on_hand']}, display = {item_data['stock_display']}")
 
             total_requests = Requisition.objects.filter(requested_by=employee).count()
             pending_requests = Requisition.objects.filter(requested_by=employee, status='Pending').count()
@@ -762,20 +816,22 @@ def staff_dashboard(request):
             my_requisitions = Requisition.objects.filter(requested_by=employee).order_by('-created_at')
 
         except Employee.DoesNotExist:
+            print("DEBUG: Employee does not exist")
             # fallback defaults
             items = Item.objects.none()
             categories = Category.objects.none()
             suppliers = Supplier.objects.none()
-            supplier_items = []
+            supplier_items_data = []
             total_requests = pending_requests = approved_requests = 0
             requisitions = inventory = my_requisitions = []
             employee = None
     else:
+        print("DEBUG: No employee found in session")
         # defaults
         items = Item.objects.none()
         categories = Category.objects.none()
         suppliers = Supplier.objects.none()
-        supplier_items = []
+        supplier_items_data = []
         total_requests = pending_requests = approved_requests = 0
         requisitions = inventory = my_requisitions = []
         employee = None
@@ -788,7 +844,7 @@ def staff_dashboard(request):
         "items": items,
         "categories": categories,
         "suppliers": suppliers,
-        "supplier_items": list(supplier_items),
+        "supplier_items": supplier_items_data,
         "total_requests": total_requests,
         "pending_requests": pending_requests,
         "approved_requests": approved_requests,

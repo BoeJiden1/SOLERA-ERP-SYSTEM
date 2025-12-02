@@ -250,6 +250,16 @@
                     <button class="filter-btn" data-status="edited">Edited ({{ edited_reviews|length }})</button>
                 </div>
 
+                <!-- Stock Filter Dropdown -->
+                <div id="stockFilterContainer" style="margin-bottom: 10px;">
+                    <label for="stockFilter">Filter Stock:</label>
+                    <select id="stockFilter">
+                        <option value="all">All</option>
+                        <option value="in">Stock In</option>
+                        <option value="out">Stock Out</option>
+                    </select>
+                </div>
+
                 <!-- Requisitions Table -->
                 <div class="card">
                     <div class="table-responsive">
@@ -260,6 +270,7 @@
                                     <th>Title</th>
                                     <th>Requested By</th>
                                     <th>Category</th>
+                                    <th>Requisition Type</th>
                                     <th>Total Cost</th>
                                     <th>Status</th>
                                     <th>Created</th>
@@ -281,6 +292,7 @@
                                             {% endif %}
                                         {% endwith %}
                                     </td>
+                                    <td data-type="{{ req.requisition_type }}">{{ req.get_requisition_type_display }}</td>
                                     <td>
                                         ${{ req.total_cost|floatformat:2 }}
                                     </td>
@@ -288,6 +300,7 @@
                                         <span class="status {{ req.status|lower }}">{{ req.status }}</span>
                                     </td>
                                     <td>{{ req.created_at|date:"M d, Y" }}</td>
+                                    <td style="display:none;" data-stock="{{ req.items.first.stock_on_hand|default:0 }}"></td>
                                     <!-- In your requisitions table in manager.html -->
                                     <td>
                                         <div class="action-buttons">

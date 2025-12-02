@@ -14,12 +14,21 @@ const itemMap = {};
 // Initialize item map from supplier items
 supplierItems.forEach(si => {
   if (!itemMap[si.supplier_id]) itemMap[si.supplier_id] = [];
+  
   itemMap[si.supplier_id].push({
     item_id: si.item_id,
     name: si.item__name,
     unit_cost: si.item__unit_cost,
     unit: si.item__unit,
-    category: si.item__category__name
+    category: si.item__category__name,
+    stock_on_hand: si.stock_on_hand || 0,
+    stock_display: si.stock_display || 'No stock for this branch',  // Use display text
+    has_inventory: si.has_inventory || false,
+    // Keep original properties
+    item__name: si.item__name,
+    item__unit: si.item__unit,
+    item__category__name: si.item__category__name,
+    item__unit_cost: si.item__unit_cost
   });
 });
 
@@ -350,7 +359,6 @@ function loadSupplierItems(supplierId, itemBox) {
   }
 }
 
-// Helper function to render items in table
 function renderItemsTable(itemBox) {
   const itemsTableBody = itemBox.querySelector('.items-table-body');
   const itemsNoResults = itemBox.querySelector('.items-no-results');
@@ -359,18 +367,35 @@ function renderItemsTable(itemBox) {
   
   if (itemBox.filteredItems.length > 0) {
     itemBox.filteredItems.forEach(item => {
+      // Use stock_display if available, otherwise format stock_on_hand
+      let stockDisplay;
+      if (item.stock_display) {
+        stockDisplay = item.stock_display;
+      } else {
+        const stock = item.stock_on_hand || 0;
+        stockDisplay = stock === 0 ? 'No stock for this branch' : stock.toString();
+      }
+      
+      // Optional: Add styling for no stock items
+      const stockCellClass = (item.stock_on_hand === 0 || item.stock_display?.includes('No stock')) ? 
+        'no-stock' : 'has-stock';
+      
       const row = document.createElement('tr');
       row.dataset.itemId = item.item_id;
-      row.dataset.itemName = item.name;
-      row.dataset.category = item.category;
-      row.dataset.unit = item.unit;
-      row.dataset.unitCost = item.unit_cost;
-      
+      row.dataset.itemName = item.name || item.item__name;
+      row.dataset.category = item.category || item.item__category__name;
+      row.dataset.unit = item.unit || item.item__unit;
+      row.dataset.unitCost = item.unit_cost || item.item__unit_cost;
+      row.dataset.stock = item.stock_on_hand || 0;
+
       row.innerHTML = `
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.name}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.category || '—'}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.unit || '—'}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">$${parseFloat(item.unit_cost || 0).toFixed(2)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.name || item.item__name}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.category || item.item__category__name || '—'}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.unit || item.item__unit || '—'}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">$${parseFloat(item.unit_cost || item.item__unit_cost || 0).toFixed(2)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center; ${stockCellClass === 'no-stock' ? 'color: #dc3545; font-style: italic;' : 'font-weight: bold;'}">
+          ${stockDisplay}
+        </td>
         <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">
           <button type="button" class="btn small select-item-btn">Select</button>
         </td>

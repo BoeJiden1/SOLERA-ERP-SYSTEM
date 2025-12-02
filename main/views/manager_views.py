@@ -7,6 +7,7 @@ from django.views.decorators.http import require_http_methods
 import json
 from main.models import Employee, Requisition, RequisitionItem, SupplierItem, Inventory
 import logging
+from django.views.decorators.http import require_GET
 
 logger = logging.getLogger(__name__)
 
@@ -356,3 +357,34 @@ def get_requisition_details(request, requisition_id):
     except Exception as e:
         logger.exception("Error getting requisition details")
         return JsonResponse({'success': False, 'message': str(e)}, status=500)
+
+@require_GET
+def filter_requisitions_by_stock(request):
+    employee_id = request.session.get('employee_id')
+    manager = Employee.objects.get(employee_id=employee_id)
+    
+    status_filter = request.GET.get('status', 'all')
+    stock_filter = request.GET.get('stock', 'all')  # 'all', 'in', 'out'
+    
+    # Get requisitions for this branch
+    requisitions = Requisition.objects.filter(branch=manager.branch, is_deleted=False)
+
+    filtered_reqs = []
+
+    for req in requisitions.prefetch_related('items__item'):
+        # Determine stock status
+        items = req.items.all()
+        stock_out = all((item.item.stock_on_hand or 0) <= 0 for item in items)
+        stock_in = any((item.item.stock_on_hand or 0) > 0 for item in items)
+        
+        if stock_filter == 'in' and not stock_in:
+            continue
+        if stock_filter == 'out' and not stock_out:
+            continue
+
+        filtered_reqs.append(req)
+
+    # Serialize and return JSON similar to get_requisition_details
+    # Or just return list of IDs for JS to show/hide
+    data = [{'requisition_id': r.requisition_id, 'status': r.status} for r in filtered_reqs]
+    return JsonResponse({'success': True, 'requisitions': data})
