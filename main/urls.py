@@ -33,7 +33,6 @@ urlpatterns = [
     path("dashboard/purchase-orders/supplier-response/<int:po_id>/", views.update_supplier_response, name="update_supplier_response"),
     path("dashboard/purchase-orders/pdf/<int:po_id>/", views.view_po_pdf, name="view_po_pdf"),
 
-    path("dashboard/inventory/mark-delivered/<int:po_id>/", views.mark_as_delivered, name="mark_as_delivered"),
     path("dashboard/inventory/incoming-deliveries/", views.incoming_deliveries, name="incoming_deliveries"),
     path("dashboard/inventory/mark-delivered/<int:po_id>/", views.mark_as_delivered, name="mark_as_delivered"),
     path("dashboard/inventory/submit-receiving/<int:po_id>/", views.submit_receiving_report, name="submit_receiving_report"),

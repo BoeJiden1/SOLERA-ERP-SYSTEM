@@ -313,28 +313,34 @@ def build_pending_approvals():
     Build a dictionary of pending items/overrides/requisitions/purchase_orders
     used by a few admin views.
     """
-    pending_items = Item.objects.filter(status="Pending")
+    # UPDATED: Include supplier items and related data in the query
+    pending_items = Item.objects.filter(status="Pending") \
+        .select_related('created_by', 'category', 'branch') \
+        .prefetch_related(
+            'inventories',
+            'inventories__branch',
+            'supplier_items',  # Use the correct related_name from model
+            'supplier_items__supplier'
+        )
+    
     pending_overrides = StockOverrideRequest.objects.filter(status='Pending') \
-        .select_related('inventory', 'requested_by')
+        .select_related('inventory', 'inventory__branch', 'inventory__item', 'requested_by')
 
     pending_requisition = (
         Requisition.objects.filter(status="Pending", is_deleted=False)
         .select_related("requested_by", "branch", "approved_by", "deleted_by")
-        .prefetch_related("items__item")
+        .prefetch_related("items__item", "items__supplier")
     )
 
-    # FIXED: Changed 'requisition' to 'requisitions' in prefetch_related
     pending_purchase_orders = PurchaseOrder.objects.filter(status='Pending') \
         .select_related('supplier', 'branch', 'created_by') \
-        .prefetch_related('items__item', 'requisitions')  # CHANGED: 'requisition' to 'requisitions'
+        .prefetch_related('items__item', 'requisitions')
     
-    # NEW: Receiving approvals (awaiting_receiving_approval status)
     pending_receiving_approvals = ReceivingInspection.objects.filter(
         status='submitted'
     ).select_related('purchase_order', 'purchase_order__supplier', 'purchase_order__branch', 'inspected_by') \
      .prefetch_related('items', 'items__po_item', 'items__po_item__item')
     
-    # NEW: Return slip approvals
     pending_return_slip_approvals = ReturnSlip.objects.filter(
         status='pending'
     ).select_related('purchase_order', 'purchase_order__supplier', 'purchase_order__branch', 'created_by') \
@@ -343,10 +349,10 @@ def build_pending_approvals():
     return {
         "items": pending_items,
         "overrides": pending_overrides,
-        "requisition": pending_requisition,
+        "requisitions": pending_requisition,
         "purchase_orders": pending_purchase_orders,
-        "receiving_approvals": pending_receiving_approvals,  # NEW
-        "return_slip_approvals": pending_return_slip_approvals,  # NEW
+        "receiving_approvals": pending_receiving_approvals,
+        "return_slip_approvals": pending_return_slip_approvals,
     }
 
 def superadmin_dashboard(request):
@@ -479,10 +485,11 @@ def superadmin_dashboard(request):
                 
                 if total_accepted == total_ordered:
                     po.status = 'fully_received'
-                    # Update requisition status if exists
-                    if po.requisition:
-                        po.requisition.status = 'Fulfilled'
-                        po.requisition.save()
+                    # CHANGED: purchase order can have multiple requisitions — update each linked requisition
+                    if po.requisitions.exists():
+                        for req in po.requisitions.all():
+                            req.status = 'Fulfilled'
+                            req.save()
                 elif total_accepted > 0:
                     po.status = 'partially_received'
                 else:
@@ -728,9 +735,9 @@ def staff_dashboard(request):
     # Small refactor: reuse helper for employee lookup
     employee, branch_name = get_employee_from_session(request)
 
-    # Get document data
+    # Get document data - FIXED: use uploaded_at instead of created_at
     from ..models import Document
-    documents = Document.objects.all().order_by('-uploaded_at')[:50]
+    documents = Document.objects.all().order_by('-uploaded_at')[:50]  # Use uploaded_at instead of created_at
     pending_documents = Document.objects.filter(doc_status="For Review")
     
     # Document category choices
@@ -929,6 +936,7 @@ def inventory_dashboard(request):
         category_id = request.POST.get("category")
         supplier_ids = request.POST.getlist("suppliers")
 
+
         try:
             category = Category.objects.get(pk=category_id)
 
@@ -939,7 +947,10 @@ def inventory_dashboard(request):
                 unit_cost=unit_cost,
                 category=category,
                 status='Pending',
-                is_active=False
+                is_active=False,
+                created_by=employee,  # ADD THIS LINE
+                branch=branch,
+
             )
 
             Inventory.objects.create(
@@ -1015,6 +1026,8 @@ def mark_as_delivered(request, po_id):
     
     employee_id = request.session.get("employee_id")
     if not employee_id:
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'error': 'Not authenticated'}, status=401)
         return redirect('login')
     
     try:
@@ -1029,12 +1042,18 @@ def mark_as_delivered(request, po_id):
         
         # Validate required fields
         if not dr_number or not delivery_date:
-            messages.error(request, 'Delivery Receipt Number and Delivery Date are required.')
+            error_msg = 'Delivery Receipt Number and Delivery Date are required.'
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return JsonResponse({'error': error_msg}, status=400)
+            messages.error(request, error_msg)
             return redirect('inventory_dashboard')
         
         # Check if DR number already exists
         if DeliveryReceipt.objects.filter(dr_number=dr_number).exists():
-            messages.error(request, f'Delivery Receipt #{dr_number} already exists.')
+            error_msg = f'Delivery Receipt #{dr_number} already exists.'
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return JsonResponse({'error': error_msg}, status=400)
+            messages.error(request, error_msg)
             return redirect('inventory_dashboard')
         
         # Create delivery receipt
@@ -1069,14 +1088,30 @@ def mark_as_delivered(request, po_id):
             }
         )
         
-        messages.success(request, f'PO #{po.po_id} marked as delivered successfully!')
+        success_msg = f'PO #{po.po_id} marked as delivered successfully!'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({
+                'success': True,
+                'message': success_msg,
+                'po_id': po.po_id,
+                'status': po.status
+            })
+        
+        messages.success(request, success_msg)
         
     except PurchaseOrder.DoesNotExist:
-        messages.error(request, 'Purchase order not found.')
+        error_msg = 'Purchase order not found.'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'error': error_msg}, status=404)
+        messages.error(request, error_msg)
     except Exception as e:
         logger.error(f"Error marking PO as delivered: {str(e)}")
-        messages.error(request, f'Error marking as delivered: {str(e)}')
+        error_msg = f'Error marking as delivered: {str(e)}'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'error': error_msg}, status=500)
+        messages.error(request, error_msg)
     
+    # Default redirect for non-AJAX requests
     return redirect('inventory_dashboard')
 
 def purchase_order_dashboard(request):

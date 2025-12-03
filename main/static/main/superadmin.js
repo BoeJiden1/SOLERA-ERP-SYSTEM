@@ -43,66 +43,126 @@ document.addEventListener("DOMContentLoaded", () => {
   initApprovalsFilter();
 });
 
-// Pending Approvals Filtering
+// Pending Approvals Filtering - FIXED VERSION
 function initApprovalsFilter() {
-    const filterTabs = document.querySelectorAll('.filter-tab');
-    const approvalSections = document.querySelectorAll('.approval-section');
-    
-    filterTabs.forEach(tab => {
-        tab.addEventListener('click', () => {
-            // Remove active class from all tabs
-            filterTabs.forEach(t => t.classList.remove('active'));
-            
-            // Add active class to clicked tab
-            tab.classList.add('active');
-            
-            const filter = tab.getAttribute('data-filter');
-            
-            // Hide all sections
-            approvalSections.forEach(section => {
-                section.classList.remove('active');
-            });
+  const filterButtons = document.querySelectorAll('.filter-tab');
+  const branchFilter = document.getElementById('branchFilter');
+  
+  // Hide all approval sections except "all" on load
+  const allSections = document.querySelectorAll('.approval-section');
+  allSections.forEach(section => {
+    if (section.getAttribute('data-section') !== 'all') {
+      section.style.display = 'none';
+    }
+  });
+  
+  filterButtons.forEach(button => {
+    button.addEventListener('click', () => {
+      const filter = button.getAttribute('data-filter');
       
-      // Show selected section
+      // Hide all sections first
+      allSections.forEach(section => {
+        section.style.display = 'none';
+      });
+      
+      // Show the selected section
+      let targetSection = null;
+      
       if (filter === 'all') {
-        document.querySelector('[data-section="all"]').classList.add('active');
+        targetSection = document.querySelector('[data-section="all"]');
       } else {
-        document.querySelector(`[data-section="${filter}"]`).classList.add('active');
+        targetSection = document.querySelector(`[data-section="${filter}"]`);
       }
       
-      // Copy content to individual sections for filtering
-      // IMPORTANT: Make sure forms keep their action attributes when copied
-      if (filter !== 'all') {
-        const allSection = document.querySelector('[data-section="all"]');
-        const targetSection = document.querySelector(`[data-section="${filter}"]`);
-            if (targetSection) {
-                targetSection.classList.add('active');
-            }
+      if (targetSection) {
+        targetSection.style.display = 'block';
         
-        if (allSection && targetSection) {
-          const categoryContent = allSection.querySelector(`.approval-category:nth-child(${getCategoryIndex(filter)})`);
-          if (categoryContent) {
-            targetSection.innerHTML = categoryContent.outerHTML;
-          }
-        }
+        // Apply branch filtering if a branch is selected
+        const branchId = branchFilter ? branchFilter.value : '';
+        applyBranchFilter(targetSection, branchId);
+      }
+      
+      // Update active button state
+      filterButtons.forEach(btn => btn.classList.remove('active'));
+      button.classList.add('active');
+    });
+  });
+  
+  // Branch filter listener
+  if (branchFilter) {
+    branchFilter.addEventListener('change', () => {
+      const activeFilterButton = document.querySelector('.filter-tab.active');
+      if (!activeFilterButton) return;
+      
+      const currentFilter = activeFilterButton.getAttribute('data-filter');
+      let targetSection = null;
+      
+      if (currentFilter === 'all') {
+        targetSection = document.querySelector('[data-section="all"]');
+      } else {
+        targetSection = document.querySelector(`[data-section="${currentFilter}"]`);
+      }
+      
+      if (targetSection) {
+        applyBranchFilter(targetSection, branchFilter.value);
       }
     });
+  }
+}
+
+// Function to filter cards by branch - UPDATED to handle items without branch
+function applyBranchFilter(section, branchId) {
+  const cards = section.querySelectorAll('.approval-card');
+  
+  cards.forEach(card => {
+    const cardBranch = card.getAttribute('data-branch');
+    
+    // Show card if:
+    // 1. No branch filter selected (show all)
+    // 2. Card's branch matches selected branch
+    // 3. Card has __no_branch__ marker AND we're showing "All Branches" (empty branchId)
+    if (!branchId || branchId === '') {
+      // "All Branches" selected: show everything
+      card.style.display = 'block';
+    } else if (cardBranch === branchId) {
+      // Specific branch selected and card matches: show
+      card.style.display = 'block';
+    } else if (cardBranch === '__no_branch__') {
+      // Card has no branch assigned: hide for specific branch views
+      card.style.display = 'none';
+    } else {
+      // Card's branch doesn't match: hide
+      card.style.display = 'none';
+    }
+  });
+  
+  // Also hide empty categories
+  const categories = section.querySelectorAll('.approval-category');
+  categories.forEach(category => {
+    const visibleCards = category.querySelectorAll('.approval-card:not([style*="none"])');
+    if (visibleCards.length === 0) {
+      category.style.display = 'none';
+    } else {
+      category.style.display = 'block';
+    }
   });
 }
 
-function getCategoryIndex(filter) {
-  const filterMap = {
-    'items': 1,
-    'requisitions': 2,
-    'overrides': 3,
-    'purchase_orders': 4,
-    'receiving_approvals': 5,  // NEW
-    'return_slip_approvals': 6  // NEW
-  };
-  return filterMap[filter] || 1;
-}
+// Initialize branch filtering on page load
+document.addEventListener('DOMContentLoaded', function() {
+  const branchFilter = document.getElementById('branchFilter');
+  if (branchFilter) {
+    // Apply initial branch filter if set
+    if (branchFilter.value) {
+      const activeSection = document.querySelector('.approval-section[style*="block"], .approval-section.active');
+      if (activeSection) {
+        applyBranchFilter(activeSection, branchFilter.value);
+      }
+    }
+  }
+});
 
-// PO Details Modal Functions
+// PO Details Modal Functions (keep your existing modal functions)
 function viewPODetails(poId) {
     console.log('Loading details for PO:', poId);
     
@@ -302,18 +362,13 @@ function displayPODetails(data) {
 
 // Close modal when clicking outside
 window.onclick = function(event) {
-    const modal = document.getElementById('poDetailsModal');
-    if (modal && event.target === modal) {
+    const poModal = document.getElementById('poDetailsModal');
+    if (event.target === poModal) {
         closePOModal();
     }
 }
 
-function closePOModal() {
-    const modal = document.getElementById('poDetailsModal');
-    modal.style.display = 'none';
-}
-
-// Receiving and Return Slip Modal Functions
+// Receiving and Return Slip Modal Functions (keep these as they are)
 function viewReceivingDetails(inspectionId) {
     console.log('Loading details for Receiving Inspection:', inspectionId);
     
@@ -580,6 +635,49 @@ function closeReturnSlipModal() {
     modal.style.display = 'none';
 }
 
+// Open requisition details modal (copy hidden details into global modal)
+function viewRequisitionDetails(requisitionId) {
+  try {
+    const card = document.querySelector(`.approval-card[data-requisition-id="${requisitionId}"]`);
+    if (!card) return;
+    const details = card.querySelector('.details-html');
+    const modal = document.getElementById('reqDetailsModal');
+    const container = document.getElementById('reqModalContent');
+    if (!details || !modal || !container) return;
+
+    // copy content
+    container.innerHTML = details.innerHTML;
+    modal.style.display = 'block';
+  } catch (err) {
+    console.error('viewRequisitionDetails error:', err);
+  }
+}
+function closeReqModal() {
+  const modal = document.getElementById('reqDetailsModal');
+  if (modal) modal.style.display = 'none';
+}
+
+// Open item details modal (renamed)
+function viewItemDetails(itemId) {
+  try {
+    const card = document.querySelector(`.approval-card[data-item-id="${itemId}"]`);
+    if (!card) return;
+    const details = card.querySelector('.details-html');
+    const modal = document.getElementById('itemDetailsModal');
+    const container = document.getElementById('itemModalContent');
+    if (!details || !modal || !container) return;
+
+    container.innerHTML = details.innerHTML;
+    modal.style.display = 'block';
+  } catch (err) {
+    console.error('viewItemDetails error:', err);
+  }
+}
+function closeItemModal() {
+  const modal = document.getElementById('itemDetailsModal');
+  if (modal) modal.style.display = 'none';
+}
+
 // Close modals when clicking outside
 window.onclick = function(event) {
     const poModal = document.getElementById('poDetailsModal');
@@ -595,5 +693,15 @@ window.onclick = function(event) {
     const returnSlipModal = document.getElementById('returnSlipDetailsModal');
     if (event.target === returnSlipModal) {
         closeReturnSlipModal();
+    }
+
+    const reqModal = document.getElementById('reqDetailsModal');
+    if (event.target === reqModal) {
+        closeReqModal();
+    }
+
+    const itemModal = document.getElementById('itemDetailsModal');
+    if (event.target === itemModal) {
+        closeItemModal();
     }
 }

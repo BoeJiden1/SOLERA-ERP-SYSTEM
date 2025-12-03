@@ -706,8 +706,23 @@ window.addEventListener('click', (e) => {
 
 // ENHANCED: Form submission with better validation and duplicate handling
 function submitReceivingForm() {
+    // PREVENT DUPLICATE SUBMISSION
+    const submitBtn = document.getElementById('submitReceivingBtn');
+    if (submitBtn && submitBtn.disabled) {
+        return false;
+    }
+    
     const form = document.getElementById('receivingForm');
     const formData = new FormData(form);
+    
+    // Get the PO ID from the hidden input
+    const poId = document.getElementById('receivingPOId').value;
+    
+    // Validate PO ID
+    if (!poId || poId === '0' || isNaN(poId)) {
+        alert('❌ Error: Invalid PO ID. Please reload the page and try again.');
+        return false;
+    }
     
     // Validate that delivered quantities are provided
     const invalidItems = currentReceivingItems.filter(item => 
@@ -716,7 +731,7 @@ function submitReceivingForm() {
     
     if (invalidItems.length > 0) {
         alert('Please provide delivered quantities for all items before submitting.');
-        return;
+        return false;
     }
     
     // Validate return reasons for items with returns
@@ -727,12 +742,12 @@ function submitReceivingForm() {
     if (itemsMissingReturnReason.length > 0) {
         const itemNames = itemsMissingReturnReason.map(item => item.item.name).join(', ');
         alert(`Please provide return reasons for the following items: ${itemNames}`);
-        return;
+        return false;
     }
     
     // Add items data as JSON with enhanced fields
     const itemsData = currentReceivingItems.map((item, index) => {
-        // Ensure status is short enough for database
+        // Ensure status is short enough for database (max 20 chars)
         const shortStatus = item.status.length > 20 ? item.status.substring(0, 20) : item.status;
         
         return {
@@ -741,7 +756,7 @@ function submitReceivingForm() {
             delivered_quantity: item.delivered_qty,
             return_quantity: item.return_qty,
             accepted_quantity: item.accepted_qty,
-            status: shortStatus, // Ensure it's max 20 chars
+            status: shortStatus,
             return_reason: item.return_reason || '',
             notes: item.notes || ''
         };
@@ -760,7 +775,7 @@ function submitReceivingForm() {
         const returnSlipReason = document.getElementById('returnSlipReason')?.value;
         if (!returnSlipReason || returnSlipReason.trim() === '') {
             alert('Please provide a reason for the return slip in the "Return Slip Reason" field.');
-            return;
+            return false;
         }
         formData.append('return_slip_reason', returnSlipReason);
         
@@ -775,8 +790,7 @@ function submitReceivingForm() {
         generate_return_slip: returnItems.length > 0
     });
     
-    // Show loading state
-    const submitBtn = document.getElementById('submitReceivingBtn');
+    // Show loading state and disable button
     if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Submitting...';
@@ -804,32 +818,73 @@ function submitReceivingForm() {
             if (data.return_slip_generated) {
                 alert(`✅ Receiving report submitted successfully!\n\nReturn slip ${data.return_slip_number} has been generated.\nAccepted: ${data.total_accepted || totalAccepted} items\nReturned: ${data.total_returned || totalReturned} items`);
             } else {
-                alert(`✅ Receiving report submitted successfully!\nAccepted: ${totalAccepted} items`);
+                alert(`✅ Receiving report submitted successfully!\nAccepted: ${data.total_accepted || totalAccepted} items`);
             }
-            // Reload the page to show updated status
-            setTimeout(() => {
-                window.location.reload();
-            }, 2000);
+            
+            // Close the modal
+            closeReceivingForm();
+            
+            // Check if we're on the receiving inspection page
+            const currentPage = document.querySelector('.page.active');
+            const isOnReceivingPage = currentPage && currentPage.id === 'receiving-inspection';
+            
+            if (isOnReceivingPage) {
+                // Show loading indicator
+                const receivingSection = document.getElementById('receiving-inspection');
+                receivingSection.innerHTML = `
+                    <div class="loading-indicator" style="text-align: center; padding: 40px;">
+                        <i class="fas fa-spinner fa-spin fa-2x" style="color: #3498db;"></i>
+                        <p style="margin-top: 20px;">Updating receiving inspection data...</p>
+                    </div>
+                `;
+                
+                // Refresh just the receiving inspection section
+                setTimeout(() => {
+                    const receivingTab = document.querySelector('[data-page="receiving-inspection"]');
+                    if (receivingTab) {
+                        receivingTab.click();
+                    } else {
+                        window.location.reload();
+                    }
+                }, 2000);
+            } else {
+                // If not on receiving page, navigate to it
+                setTimeout(() => {
+                    const receivingTab = document.querySelector('[data-page="receiving-inspection"]');
+                    if (receivingTab) {
+                        receivingTab.click();
+                    } else {
+                        window.location.reload();
+                    }
+                }, 1500);
+            }
         } else {
+            // Re-enable button on error
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Receiving Report';
+            }
             throw new Error(data.error || 'Unknown error occurred');
         }
     })
     .catch(error => {
-        console.error('Submission error:', error);
+        // Re-enable button on error
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Receiving Report';
+        }
         
         // Handle specific error cases
         if (error.message.includes('duplicate key') || error.message.includes('return_slip_number')) {
             alert('❌ Error: A return slip with this number already exists. Please try submitting again.');
         } else if (error.message.includes('value too long')) {
             alert('❌ Error: Some data is too long for the database. Please contact support.');
+        } else if (error.message.includes('Purchase order not found')) {
+            alert('❌ Error: Purchase order not found.');
+        } else if (error.message.includes('already exists')) {
+            alert('❌ Error: ' + error.message);
         } else {
             alert('❌ Error submitting receiving report: ' + error.message);
-        }
-        
-        // Reset button state
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Receiving Report';
         }
     });
     
@@ -939,4 +994,47 @@ document.addEventListener('DOMContentLoaded', function() {
             closeDRViewer();
         }
     });
+    
+    // DELIVERY FORM HANDLER
+    const deliveryForm = document.getElementById('deliveryForm');
+    if (deliveryForm) {
+        deliveryForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            const formData = new FormData(this);
+            
+            fetch(this.action, {
+                method: 'POST',
+                body: formData,
+                headers: {
+                    'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value,
+                    'X-Requested-With': 'XMLHttpRequest'
+                }
+            })
+            .then(response => {
+                if (response.redirected) {
+                    // If there's a redirect, reload the page
+                    window.location.reload();
+                } else if (response.ok) {
+                    // Handle successful submission
+                    closeDeliveryModal();
+                    window.location.reload(); // Reload to show updated status
+                } else {
+                    throw new Error('Submission failed');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error submitting delivery receipt. Please try again.');
+            });
+        });
+    }
 });
+
+// Helper function for closing delivery modal (if exists)
+function closeDeliveryModal() {
+    const deliveryModal = document.getElementById('deliveryModal');
+    if (deliveryModal) {
+        deliveryModal.style.display = 'none';
+    }
+}

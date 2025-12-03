@@ -125,8 +125,34 @@ class Item(models.Model):
     category = models.ForeignKey(Category, null=True, blank=True, on_delete=models.SET_NULL)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Pending')
 
+    branch = models.ForeignKey(
+        Branch, 
+        null=True, 
+        blank=True, 
+        on_delete=models.SET_NULL,
+        related_name='items'
+    )
+
+    created_by = models.ForeignKey(
+        Employee, 
+        null=True, 
+        blank=True, 
+        on_delete=models.SET_NULL,
+        related_name='created_items'
+    )
+
     def __str__(self):
         return f"{self.name} ({self.status})"
+    
+    @property
+    def item_name(self):
+        return self.name
+    
+    def save(self, *args, **kwargs):
+        if not self.item_id:
+            super().save(*args, **kwargs)
+        else:
+            super().save(*args, **kwargs)
 
     # Added compatibility alias used by templates expecting `item.item_name`
     @property

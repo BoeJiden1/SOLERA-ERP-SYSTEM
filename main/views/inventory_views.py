@@ -43,6 +43,7 @@ def incoming_deliveries(request):
         messages.error(request, 'Employee not found.')
         return redirect('login')
 
+
 def mark_as_delivered(request, po_id):
     if request.method != 'POST':
         return redirect('incoming_deliveries')
@@ -113,25 +114,77 @@ def mark_as_delivered(request, po_id):
     
     return redirect('incoming_deliveries')
 
+
 def submit_receiving_report(request, po_id):
+    DEBUG_MODE = True  # Set to False to disable all debug prints
+    
+    if DEBUG_MODE:
+        print(f"\n{'='*60}")
+        print(f"DEBUG: submit_receiving_report called")
+        print(f"DEBUG: po_id from URL: {po_id}")
+        print(f"DEBUG: Request method: {request.method}")
+        print(f"{'='*60}")
+    
     if request.method != 'POST':
+        if DEBUG_MODE:
+            print("DEBUG: Not a POST request, redirecting")
         return redirect('inventory_dashboard')
     
     employee_id = request.session.get("employee_id")
+    if DEBUG_MODE:
+        print(f"DEBUG: Employee ID from session: {employee_id}")
+    
     if not employee_id:
+        if DEBUG_MODE:
+            print("DEBUG: No employee ID, redirecting to login")
         return redirect('login')
     
     try:
         employee = Employee.objects.get(employee_id=employee_id)
-        po = get_object_or_404(PurchaseOrder, po_id=po_id, branch=employee.branch)
+        if DEBUG_MODE:
+            print(f"DEBUG: Employee found: {employee.first_name} {employee.last_name}")
+            print(f"DEBUG: Employee branch: {employee.branch.name if employee.branch else 'None'}")
+            print(f"DEBUG: Employee branch ID: {employee.branch.branch_id if employee.branch else 'None'}")
+        
+        # Debug: Check ALL POs with this ID first
+        if DEBUG_MODE:
+            all_pos_with_id = PurchaseOrder.objects.filter(po_id=po_id)
+            print(f"DEBUG: Total POs with ID {po_id}: {all_pos_with_id.count()}")
+            
+            for po in all_pos_with_id:
+                print(f"DEBUG: PO #{po.po_id} - Branch: {po.branch.name} (ID: {po.branch.branch_id}) - Status: {po.status}")
+            
+            # Now try the exact query
+            print(f"\nDEBUG: Trying exact query: PurchaseOrder.objects.get(po_id={po_id}, branch={employee.branch})")
+        
+        try:
+            po = PurchaseOrder.objects.get(po_id=po_id, branch=employee.branch)
+            if DEBUG_MODE:
+                print(f"DEBUG: SUCCESS! Found PO #{po.po_id} in employee's branch")
+                print(f"DEBUG: PO Status: {po.status}")
+                print(f"DEBUG: PO Branch: {po.branch.name} (ID: {po.branch.branch_id})")
+        except PurchaseOrder.DoesNotExist:
+            if DEBUG_MODE:
+                print(f"DEBUG: ERROR! PO #{po_id} not found in branch '{employee.branch.name}'")
+                print(f"DEBUG: Check if branch IDs match:")
+                print(f"  - Employee branch ID: {employee.branch.branch_id}")
+                all_pos = PurchaseOrder.objects.filter(po_id=po_id)
+                branch_ids = [po.branch.branch_id for po in all_pos]
+                print(f"  - PO branch IDs: {branch_ids}")
+            raise
         
         # Check if inspection already exists for this PO
         existing_inspection = ReceivingInspection.objects.filter(purchase_order=po).first()
         if existing_inspection:
+            if DEBUG_MODE:
+                print(f"DEBUG: Inspection already exists: {existing_inspection.inspection_id}")
             return JsonResponse({
                 'success': False, 
                 'error': 'A receiving inspection already exists for this purchase order.'
             })
+        
+        if DEBUG_MODE:
+            print("DEBUG: No existing inspection found, proceeding...")
         
         # Create receiving inspection record
         inspection = ReceivingInspection.objects.create(
@@ -143,6 +196,10 @@ def submit_receiving_report(request, po_id):
         
         # Process each item from the form
         items_data = json.loads(request.POST.get('items_data', '[]'))
+        if DEBUG_MODE:
+            print(f"DEBUG: Processing {len(items_data)} items")
+            print(f"DEBUG: Items data: {items_data}")
+        
         return_items = []
         total_accepted = 0
         total_returned = 0
@@ -152,6 +209,9 @@ def submit_receiving_report(request, po_id):
                 po_item_id=item_data['po_item_id'],
                 purchase_order=po
             )
+            
+            if DEBUG_MODE:
+                print(f"DEBUG: Processing item: {po_item.item.name}, PO Item ID: {item_data['po_item_id']}")
             
             # Get quantities from form data
             delivered_qty = item_data.get('delivered_quantity', 0)
@@ -165,6 +225,8 @@ def submit_receiving_report(request, po_id):
             
             # Validate quantities
             if delivered_qty < return_qty:
+                if DEBUG_MODE:
+                    print(f"DEBUG: Validation failed - Return quantity ({return_qty}) exceeds delivered ({delivered_qty})")
                 return JsonResponse({
                     'success': False, 
                     'error': f'Return quantity cannot exceed delivered quantity for {po_item.item.name}'
@@ -201,6 +263,9 @@ def submit_receiving_report(request, po_id):
         return_slip_number = None
         
         if return_items and request.POST.get('generate_return_slip') == 'true':
+            if DEBUG_MODE:
+                print(f"DEBUG: Generating return slip for {len(return_items)} items")
+            
             # Let the model handle unique return slip number generation
             return_slip = ReturnSlip.objects.create(
                 purchase_order=po,
@@ -212,6 +277,8 @@ def submit_receiving_report(request, po_id):
             
             # Get the generated return slip number
             return_slip_number = return_slip.return_slip_number
+            if DEBUG_MODE:
+                print(f"DEBUG: Created return slip: {return_slip_number}")
             
             # Create return slip items
             for return_item_data in return_items:
@@ -243,6 +310,8 @@ def submit_receiving_report(request, po_id):
         # Update PO status
         po.status = 'awaiting_receiving_approval'
         po.save()
+        if DEBUG_MODE:
+            print(f"DEBUG: Updated PO #{po.po_id} status to: {po.status}")
         
         # Create log entry
         POLog.objects.create(
@@ -258,6 +327,12 @@ def submit_receiving_report(request, po_id):
                 'return_slip_generated': return_slip_generated
             }
         )
+        
+        if DEBUG_MODE:
+            print(f"DEBUG: Successfully submitted receiving report for PO #{po.po_id}")
+            print(f"DEBUG: Accepted: {total_accepted}, Returned: {total_returned}")
+            if return_slip_generated:
+                print(f"DEBUG: Return slip generated: {return_slip_number}")
         
         # Return JSON response with detailed information
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -275,13 +350,21 @@ def submit_receiving_report(request, po_id):
             else:
                 messages.success(request, f'Receiving report for PO #{po.po_id} submitted successfully! Accepted: {total_accepted} items.')
         
-    except PurchaseOrder.DoesNotExist:
+    except PurchaseOrder.DoesNotExist as e:
+        if DEBUG_MODE:
+            print(f"DEBUG: PurchaseOrder.DoesNotExist exception: {e}")
+            import traceback
+            print(f"DEBUG: Traceback:\n{traceback.format_exc()}")
         error_msg = 'Purchase order not found.'
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({'success': False, 'error': error_msg})
         else:
             messages.error(request, error_msg)
     except Exception as e:
+        if DEBUG_MODE:
+            print(f"DEBUG: Unexpected error: {type(e).__name__}: {e}")
+            import traceback
+            print(f"DEBUG: Traceback:\n{traceback.format_exc()}")
         logger.error(f"Error submitting receiving report: {str(e)}")
         error_msg = f'Error submitting receiving report: {str(e)}'
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':

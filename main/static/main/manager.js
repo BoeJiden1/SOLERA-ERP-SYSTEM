@@ -45,15 +45,32 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     
     // Edit requisition items - UPDATED
-    document.querySelectorAll('.edit-btn').forEach(function(btn) {
-        btn.addEventListener('click', function(e) {
+    document.addEventListener('click', function(e) {
+        const editBtn = e.target.closest('.btn-icon.edit-btn');
+        
+        if (editBtn) {
             e.preventDefault();
-            const requisitionId = this.getAttribute('data-requisition-id');
             
-            // Set flag first, then show details
-            window.autoEnterEditMode = true;
-            showRequisitionDetails(requisitionId);
-        });
+            // Get the table row
+            const row = editBtn.closest('tr');
+            if (row) {
+                // Get the ID from the first column (contains #69)
+                const firstCell = row.querySelector('td:first-child');
+                if (firstCell) {
+                    const idText = firstCell.textContent.trim(); // Should be "#69"
+                    const requisitionId = idText.replace('#', ''); // Remove the #
+                    
+                    if (requisitionId) {
+                        console.log('Extracted requisition ID:', requisitionId);
+                        window.autoEnterEditMode = true;
+                        showRequisitionDetails(requisitionId);
+                        return;
+                    }
+                }
+            }
+            
+            alert('Error: Could not find requisition ID');
+        }
     });
         
     // Delete requisition - open modal
@@ -583,20 +600,22 @@ function resetDeleteForm() {
 }
 
 document.getElementById('stockFilter').addEventListener('change', function() {
-    const stockStatus = this.value; // 'all', 'in', 'out'
-
-    document.querySelectorAll('.requisition-row').forEach(function(row) {
-        let showRow = true;
-
-        if (stockStatus !== 'all') {
-            // Check each item in the row
-            const rowItems = row.querySelectorAll('[data-stock]'); // we will add data-stock attribute
-            showRow = Array.from(rowItems).some(item => {
-                const stock = parseFloat(item.getAttribute('data-stock'));
-                return stockStatus === 'in' ? stock > 0 : stock <= 0;
-            });
-        }
-
-        row.style.display = showRow ? '' : 'none';
+    const stockStatus = this.value;
+    
+    // Show all rows first if switching from a filter
+    if (stockStatus === 'all') {
+        document.querySelectorAll('.requisition-row').forEach(row => {
+            row.style.display = '';
+        });
+        return;
+    }
+    
+    // For now, just show a message and reset to all
+    alert(`Stock filter '${stockStatus}' needs backend implementation. Showing all.`);
+    this.value = 'all';
+    
+    // Reset all rows to visible
+    document.querySelectorAll('.requisition-row').forEach(row => {
+        row.style.display = '';
     });
 });

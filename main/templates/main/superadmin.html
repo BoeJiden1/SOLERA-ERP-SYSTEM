@@ -385,33 +385,65 @@
   <div class="filter-tabs">
     <button class="filter-tab active" data-filter="all">All Pending</button>
     <button class="filter-tab" data-filter="items">Items ({{ pending_approvals.items.count }})</button>
-    <button class="filter-tab" data-filter="requisitions">Requisitions ({{ pending_approvals.requisition.count }})</button>
+    <button class="filter-tab" data-filter="requisitions">Requisitions ({{ pending_approvals.requisitions.count }})</button>
     <button class="filter-tab" data-filter="overrides">Stock Overrides ({{ pending_approvals.overrides.count }})</button>
     <button class="filter-tab" data-filter="purchase_orders">Purchase Orders ({{ pending_approvals.purchase_orders.count }})</button>
     <button class="filter-tab" data-filter="receiving_approvals">Receiving ({{ pending_approvals.receiving_approvals.count }})</button>
     <button class="filter-tab" data-filter="return_slip_approvals">Return Slips ({{ pending_approvals.return_slip_approvals.count }})</button>
+    
+    <!-- NEW: Branch filter dropdown -->
+    <select id="branchFilter" style="padding: 8px 12px; margin-left: 16px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px;">
+      <option value="">All Branches</option>
+      {% for branch in branches %}
+        <option value="{{ branch.branch_id }}">{{ branch.name }}</option>
+      {% endfor %}
+    </select>
   </div>
 
   <!-- All Pending Items -->
   <div class="approval-section active" data-section="all">
-    {% if pending_approvals.items or pending_approvals.requisition or pending_approvals.overrides or pending_approvals.purchase_orders or pending_approvals.receiving_approvals or pending_approvals.return_slip_approvals %}
+    {% if pending_approvals.items or pending_approvals.requisitions or pending_approvals.overrides or pending_approvals.purchase_orders or pending_approvals.receiving_approvals or pending_approvals.return_slip_approvals %}
       <!-- Items -->
       {% if pending_approvals.items %}
       <div class="approval-category" data-category="items">
         <h3><i class="fas fa-cube"></i> New Items ({{ pending_approvals.items.count }})</h3>
         <div class="approval-grid">
           {% for item in pending_approvals.items %}
-          <div class="approval-card">
-            <div class="approval-header">
+          <div class="approval-card" 
+               data-branch="{% if item.branch %}{{ item.branch.branch_id }}{% elif item.inventories.first %}{{ item.inventories.first.branch.branch_id }}{% else %}__no_branch__{% endif %}" 
+               data-category="items" 
+               data-item-id="{{ item.item_id }}">
+          <div class="approval-header">
               <h4>{{ item.name }}</h4>
               <span class="badge badge-warning">Pending</span>
-            </div>
-            <div class="approval-details">
+          </div>
+          <div class="approval-details">
+              <p><strong>Branch:</strong> 
+                {% if item.branch %}
+                    {{ item.branch.name }}
+                {% elif item.inventories.all %}
+                    {{ item.inventories.first.branch.name }}
+                {% else %}
+                    <em>No branch assigned yet</em>
+                {% endif %}
+              </p>
               <p><strong>Category:</strong> {{ item.category.name|default:"—" }}</p>
               <p><strong>Unit Cost:</strong> ₱{{ item.unit_cost }}</p>
               <p><strong>Description:</strong> {{ item.description|truncatewords:10 }}</p>
               <p><strong>Created:</strong> {{ item.created_at|date:"M d, Y" }}</p>
-            </div>
+              <p><strong>Supplier(s):</strong>
+                {% with item_suppliers=item.supplier_items.all %}
+                    {% if item_suppliers %}
+                        {% for si in item_suppliers|slice:":3" %}
+                            {{ si.supplier.name }}{% if not forloop.last %}, {% endif %}
+                        {% endfor %}
+                        {% if item_suppliers.count > 3 %}...{% endif %}
+                    {% else %}
+                        <em>No suppliers assigned</em>
+                    {% endif %}
+                {% endwith %}
+              </p>
+          </div>
             <div class="approval-actions">
               <form method="POST" action="{% url 'superadmin_dashboard' %}" class="approval-form">
                 {% csrf_token %}
@@ -423,6 +455,88 @@
                   <i class="fas fa-times"></i> Reject
                 </button>
               </form>
+
+              <!-- SEE DETAILS BUTTON -->
+              <button type="button" class="btn btn-info btn-sm"
+                      onclick="viewItemDetails('{{ item.item_id }}')"
+                      style="display: flex; align-items: center; gap: 4px; margin-left: 8px;">
+                <i class="fas fa-eye"></i> Details
+              </button>
+            </div>
+
+            <!-- HIDDEN: Item detailed HTML -->
+            <div class="details-html" style="display:none;">
+              <div style="padding:16px;">
+                <h3 style="margin-top:0;">Item: {{ item.name }}</h3>
+                <p><strong>Date Added:</strong> {{ item.created_at|date:"M d, Y" }}</p>
+                <p><strong>Category:</strong> {{ item.category.name|default:"N/A" }}</p>
+                <p><strong>Unit:</strong> {{ item.unit|default:"N/A" }}</p>
+                <p><strong>Unit Cost:</strong> ₱{{ item.unit_cost|default:"0.00" }}</p>
+                <p><strong>Description:</strong> {{ item.description|default:"N/A" }}</p>
+
+                <h4 style="margin-top:12px;">Branch Information</h4>
+                <p>
+                  {% if item.branch %}
+                      <strong>Primary Branch:</strong> {{ item.branch.name }}
+                  {% else %}
+                      <em>No primary branch assigned</em>
+                  {% endif %}
+                </p>
+
+                <h4 style="margin-top:12px;">Inventory (per branch)</h4>
+                <table style="width:100%; border-collapse: collapse; margin-top:8px;">
+                  <thead>
+                    <tr style="background:#f5f5f5;">
+                      <th style="padding:8px; text-align:left; border:1px solid #eee;">Branch</th>
+                      <th style="padding:8px; text-align:right; border:1px solid #eee;">Stock On Hand</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for inv in item.inventories.all %}
+                    <tr>
+                      <td style="padding:8px; border:1px solid #eee;">{{ inv.branch.name }}</td>
+                      <td style="padding:8px; text-align:right; border:1px solid #eee;">{{ inv.stock_on_hand }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                      <td colspan="2" style="padding:8px; text-align:center; border:1px solid #eee;">No inventory records</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+
+                <h4 style="margin-top:12px;">Supplier(s)</h4>
+                {% if item.supplier_items.all %}
+                <table style="width:100%; border-collapse: collapse; margin-top:8px;">
+                  <thead>
+                    <tr style="background:#f5f5f5;">
+                      <th style="padding:8px; text-align:left; border:1px solid #eee;">Supplier</th>
+                      <th style="padding:8px; text-align:right; border:1px solid #eee;">Unit Cost</th>
+                      <th style="padding:8px; text-align:right; border:1px solid #eee;">Lead Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for si in item.supplier_items.all %}
+                    <tr>
+                      <td style="padding:8px; border:1px solid #eee;">{{ si.supplier.name }}</td>
+                      <td style="padding:8px; text-align:right; border:1px solid #eee;">₱{{ si.unit_cost|default:"0.00" }}</td>
+                      <td style="padding:8px; text-align:right; border:1px solid #eee;">{{ si.lead_time_days }} days</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+                {% else %}
+                <p><em>No suppliers assigned</em></p>
+                {% endif %}
+
+                <p><strong>Who Added:</strong>
+                  {% if item.created_by %}
+                    {{ item.created_by.first_name }} {{ item.created_by.last_name }}
+                  {% else %}
+                    Unknown
+                  {% endif %}
+                </p>
+              </div>
             </div>
           </div>
           {% endfor %}
@@ -431,12 +545,12 @@
       {% endif %}
 
       <!-- Requisitions -->
-      {% if pending_approvals.requisition %}
+      {% if pending_approvals.requisitions %}
       <div class="approval-category" data-category="requisitions">
-        <h3><i class="fas fa-clipboard-list"></i> Requisitions ({{ pending_approvals.requisition.count }})</h3>
+        <h3><i class="fas fa-clipboard-list"></i> Requisitions ({{ pending_approvals.requisitions.count }})</h3>
         <div class="approval-grid">
-          {% for req in pending_approvals.requisition %}
-          <div class="approval-card">
+          {% for req in pending_approvals.requisitions %}
+          <div class="approval-card" data-branch="{{ req.branch.branch_id }}" data-category="requisitions" data-requisition-id="{{ req.requisition_id }}">
             <div class="approval-header">
               <h4>Requisition #{{ req.requisition_id }}</h4>
               <span class="badge badge-warning">Pending</span>
@@ -448,16 +562,74 @@
               <p><strong>Date:</strong> {{ req.created_at|date:"M d, Y" }}</p>
             </div>
             <div class="approval-actions">
-              <form method="POST" action="{% url 'superadmin_dashboard' %}" class="approval-form">
-                {% csrf_token %}
-                <input type="hidden" name="requisition_id" value="{{ req.requisition_id }}">
-                <button type="submit" name="action" value="approve" class="btn btn-success btn-sm">
-                  <i class="fas fa-check"></i> Approve
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <button type="button" class="btn btn-info btn-sm"
+                        onclick="viewRequisitionDetails('{{ req.requisition_id }}')"
+                        style="display:flex; align-items:center; gap:4px;">
+                  <i class="fas fa-eye"></i> Details
                 </button>
-                <button type="submit" name="action" value="reject" class="btn btn-danger btn-sm">
-                  <i class="fas fa-times"></i> Reject
-                </button>
-              </form>
+
+                <form method="POST" action="{% url 'superadmin_dashboard' %}" class="approval-form" style="display:flex; gap:8px;">
+                  {% csrf_token %}
+                  <input type="hidden" name="requisition_id" value="{{ req.requisition_id }}">
+                  <button type="submit" name="action" value="approve" class="btn btn-success btn-sm">
+                    <i class="fas fa-check"></i> Approve
+                  </button>
+                  <button type="submit" name="action" value="reject" class="btn btn-danger btn-sm">
+                    <i class="fas fa-times"></i> Reject
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <!-- HIDDEN: Requisition detailed HTML (copied into modal by JS) -->
+            <div class="details-html" style="display:none;">
+              <div style="padding:16px;">
+                <h3 style="margin-top:0;">Requisition #{{ req.requisition_id }}</h3>
+                <p><strong>Requester:</strong> {{ req.requested_by.first_name }} {{ req.requested_by.last_name }}</p>
+                <p><strong>Branch:</strong> {{ req.branch.name }}</p>
+                <p><strong>Date Requested:</strong> {{ req.created_at|date:"M d, Y" }}</p>
+                <p><strong>Date Needed:</strong> {{ req.needed_by|date:"M d, Y"|default:"Not specified" }}</p>
+
+                {# Group items by supplier using regroup #}
+                {% regroup req.items.all by supplier as supplier_list %}
+                <div style="margin-top:12px;">
+                  <h4 style="margin-bottom:8px;">Items (grouped by supplier)</h4>
+                  {% for group in supplier_list %}
+                    <div style="margin-bottom:12px;">
+                      <strong>Supplier: </strong>
+                      {% if group.grouper %}
+                        {{ group.grouper.name }}
+                      {% else %}
+                        No Supplier Assigned
+                      {% endif %}
+                      <table style="width:100%; border-collapse: collapse; margin-top:8px;">
+                        <thead>
+                          <tr style="background:#f5f5f5;">
+                            <th style="padding:8px; text-align:left; border:1px solid #eee;">Item</th>
+                            <th style="padding:8px; text-align:right; border:1px solid #eee;">Quantity</th>
+                            <th style="padding:8px; text-align:right; border:1px solid #eee;">Unit Cost</th>
+                            <th style="padding:8px; text-align:right; border:1px solid #eee;">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {% for ri in group.list %}
+                          <tr>
+                            <td style="padding:8px; border:1px solid #eee;">{{ ri.item.name }}</td>
+                            <td style="padding:8px; text-align:right; border:1px solid #eee;">{{ ri.quantity_requested }}</td>
+                            <td style="padding:8px; text-align:right; border:1px solid #eee;">₱{{ ri.item.unit_cost|default:"0.00" }}</td>
+                            <td style="padding:8px; text-align:right; border:1px solid #eee;">
+                              ₱{{ ri.quantity_requested|floatformat:2|add:"0"|floatformat:2|stringformat:"s"|default:"0" }}
+                              {# Use calculation fallback: display quantity*unit_cost if needed via JS or server later #}
+                            </td>
+                          </tr>
+                          {% endfor %}
+                        </tbody>
+                      </table>
+                    </div>
+                  {% endfor %}
+                </div>
+              </div>
             </div>
           </div>
           {% endfor %}
@@ -471,7 +643,7 @@
         <h3><i class="fas fa-exchange-alt"></i> Stock Override Requests ({{ pending_approvals.overrides.count }})</h3>
         <div class="approval-grid">
           {% for override in pending_approvals.overrides %}
-          <div class="approval-card">
+          <div class="approval-card" data-branch="{{ override.inventory.branch.branch_id }}" data-category="overrides">
             <div class="approval-header">
               <h4>{{ override.inventory.item.name }}</h4>
               <span class="badge badge-warning">Pending</span>
@@ -511,7 +683,7 @@
         <h3><i class="fas fa-file-invoice-dollar"></i> Purchase Orders ({{ pending_approvals.purchase_orders.count }})</h3>
         <div class="approval-grid">
           {% for po in pending_approvals.purchase_orders %}
-          <div class="approval-card">
+          <div class="approval-card" data-branch="{{ po.branch.branch_id }}" data-category="purchase_orders">
             <div class="approval-header">
               <h4>PO #{{ po.po_id }}</h4>
               <span class="badge badge-warning">Pending</span>
@@ -521,8 +693,8 @@
               <p><strong>Branch:</strong> {{ po.branch.name }}</p>
               <p><strong>Total Amount:</strong> ₱{{ po.total_amount|default:"0.00" }}</p>
               <p><strong>Created By:</strong> {{ po.created_by.first_name }} {{ po.created_by.last_name }}</p>
-              <p><strong>Requisition IDs:</strong> 
-                {% if po.requisitions.exists %}
+              <p><strong>Requisition IDs:</strong>
+                {% if po.requisitions.all %}
                   {% for req in po.requisitions.all %}
                     Req #{{ req.requisition_id }}{% if not forloop.last %}, {% endif %}
                   {% endfor %}
@@ -569,7 +741,7 @@
         <h3><i class="fas fa-truck-loading"></i> Receiving Approvals ({{ pending_approvals.receiving_approvals.count }})</h3>
         <div class="approval-grid">
           {% for inspection in pending_approvals.receiving_approvals %}
-          <div class="approval-card">
+          <div class="approval-card" data-branch="{{ inspection.purchase_order.branch.branch_id }}" data-category="receiving_approvals">
             <div class="approval-header">
               <h4>Receiving Inspection #{{ inspection.inspection_id }}</h4>
               <span class="badge badge-warning">Pending</span>
@@ -616,7 +788,7 @@
         <h3><i class="fas fa-undo-alt"></i> Return Slip Approvals ({{ pending_approvals.return_slip_approvals.count }})</h3>
         <div class="approval-grid">
           {% for return_slip in pending_approvals.return_slip_approvals %}
-          <div class="approval-card">
+          <div class="approval-card" data-branch="{{ return_slip.purchase_order.branch.branch_id }}" data-category="return_slip_approvals">
             <div class="approval-header">
               <h4>Return Slip #{{ return_slip.return_slip_number }}</h4>
               <span class="badge badge-warning">Pending</span>
@@ -674,17 +846,41 @@
       <h3><i class="fas fa-cube"></i> New Items ({{ pending_approvals.items.count }})</h3>
       <div class="approval-grid">
         {% for item in pending_approvals.items %}
-        <div class="approval-card">
-          <div class="approval-header">
+        <div class="approval-card" 
+             data-branch="{% if item.branch %}{{ item.branch.branch_id }}{% elif item.inventories.first %}{{ item.inventories.first.branch.branch_id }}{% else %}__no_branch__{% endif %}" 
+             data-category="items" 
+             data-item-id="{{ item.item_id }}">
+        <div class="approval-header">
             <h4>{{ item.name }}</h4>
             <span class="badge badge-warning">Pending</span>
-          </div>
-          <div class="approval-details">
+        </div>
+        <div class="approval-details">
+            <p><strong>Branch:</strong> 
+              {% if item.branch %}
+                  {{ item.branch.name }}
+              {% elif item.inventories.all %}
+                  {{ item.inventories.first.branch.name }}
+              {% else %}
+                  <em>No branch assigned yet</em>
+              {% endif %}
+            </p>
             <p><strong>Category:</strong> {{ item.category.name|default:"—" }}</p>
             <p><strong>Unit Cost:</strong> ₱{{ item.unit_cost }}</p>
             <p><strong>Description:</strong> {{ item.description|truncatewords:10 }}</p>
             <p><strong>Created:</strong> {{ item.created_at|date:"M d, Y" }}</p>
-          </div>
+            <p><strong>Supplier(s):</strong>
+              {% with item_suppliers=item.supplier_items.all %}
+                  {% if item_suppliers %}
+                      {% for si in item_suppliers|slice:":3" %}
+                          {{ si.supplier.name }}{% if not forloop.last %}, {% endif %}
+                      {% endfor %}
+                      {% if item_suppliers.count > 3 %}...{% endif %}
+                  {% else %}
+                      <em>No suppliers assigned</em>
+                  {% endif %}
+              {% endwith %}
+            </p>
+        </div>
           <div class="approval-actions">
             <form method="POST" action="{% url 'superadmin_dashboard' %}" class="approval-form">
               {% csrf_token %}
@@ -696,6 +892,88 @@
                 <i class="fas fa-times"></i> Reject
               </button>
             </form>
+
+            <!-- SEE DETAILS BUTTON -->
+            <button type="button" class="btn btn-info btn-sm"
+                    onclick="viewItemDetails('{{ item.item_id }}')"
+                    style="display: flex; align-items: center; gap: 4px; margin-left: 8px;">
+              <i class="fas fa-eye"></i> Details
+            </button>
+          </div>
+
+          <!-- HIDDEN: Item detailed HTML -->
+          <div class="details-html" style="display:none;">
+            <div style="padding:16px;">
+              <h3 style="margin-top:0;">Item: {{ item.name }}</h3>
+              <p><strong>Date Added:</strong> {{ item.created_at|date:"M d, Y" }}</p>
+              <p><strong>Category:</strong> {{ item.category.name|default:"N/A" }}</p>
+              <p><strong>Unit:</strong> {{ item.unit|default:"N/A" }}</p>
+              <p><strong>Unit Cost:</strong> ₱{{ item.unit_cost|default:"0.00" }}</p>
+              <p><strong>Description:</strong> {{ item.description|default:"N/A" }}</p>
+
+              <h4 style="margin-top:12px;">Branch Information</h4>
+              <p>
+                {% if item.branch %}
+                    <strong>Primary Branch:</strong> {{ item.branch.name }}
+                {% else %}
+                    <em>No primary branch assigned</em>
+                {% endif %}
+              </p>
+
+              <h4 style="margin-top:12px;">Inventory (per branch)</h4>
+              <table style="width:100%; border-collapse: collapse; margin-top:8px;">
+                <thead>
+                  <tr style="background:#f5f5f5;">
+                    <th style="padding:8px; text-align:left; border:1px solid #eee;">Branch</th>
+                    <th style="padding:8px; text-align:right; border:1px solid #eee;">Stock On Hand</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for inv in item.inventories.all %}
+                  <tr>
+                    <td style="padding:8px; border:1px solid #eee;">{{ inv.branch.name }}</td>
+                    <td style="padding:8px; text-align:right; border:1px solid #eee;">{{ inv.stock_on_hand }}</td>
+                  </tr>
+                  {% empty %}
+                  <tr>
+                    <td colspan="2" style="padding:8px; text-align:center; border:1px solid #eee;">No inventory records</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+
+              <h4 style="margin-top:12px;">Supplier(s)</h4>
+              {% if item.supplier_items.all %}
+              <table style="width:100%; border-collapse: collapse; margin-top:8px;">
+                <thead>
+                  <tr style="background:#f5f5f5;">
+                    <th style="padding:8px; text-align:left; border:1px solid #eee;">Supplier</th>
+                    <th style="padding:8px; text-align:right; border:1px solid #eee;">Unit Cost</th>
+                    <th style="padding:8px; text-align:right; border:1px solid #eee;">Lead Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for si in item.supplier_items.all %}
+                  <tr>
+                    <td style="padding:8px; border:1px solid #eee;">{{ si.supplier.name }}</td>
+                    <td style="padding:8px; text-align:right; border:1px solid #eee;">₱{{ si.unit_cost|default:"0.00" }}</td>
+                    <td style="padding:8px; text-align:right; border:1px solid #eee;">{{ si.lead_time_days }} days</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+              {% else %}
+              <p><em>No suppliers assigned</em></p>
+              {% endif %}
+
+              <p><strong>Who Added:</strong>
+                {% if item.created_by %}
+                  {{ item.created_by.first_name }} {{ item.created_by.last_name }}
+                {% else %}
+                  Unknown
+                {% endif %}
+              </p>
+            </div>
           </div>
         </div>
         {% endfor %}
@@ -711,12 +989,12 @@
   </div>
 
   <div class="approval-section" data-section="requisitions">
-    {% if pending_approvals.requisition %}
+    {% if pending_approvals.requisitions %}
     <div class="approval-category">
-      <h3><i class="fas fa-clipboard-list"></i> Requisitions ({{ pending_approvals.requisition.count }})</h3>
+      <h3><i class="fas fa-clipboard-list"></i> Requisitions ({{ pending_approvals.requisitions.count }})</h3>
       <div class="approval-grid">
-        {% for req in pending_approvals.requisition %}
-        <div class="approval-card">
+        {% for req in pending_approvals.requisitions %}
+        <div class="approval-card" data-branch="{{ req.branch.branch_id }}" data-category="requisitions" data-requisition-id="{{ req.requisition_id }}">
           <div class="approval-header">
             <h4>Requisition #{{ req.requisition_id }}</h4>
             <span class="badge badge-warning">Pending</span>
@@ -728,16 +1006,74 @@
             <p><strong>Date:</strong> {{ req.created_at|date:"M d, Y" }}</p>
           </div>
           <div class="approval-actions">
-            <form method="POST" action="{% url 'superadmin_dashboard' %}" class="approval-form">
-              {% csrf_token %}
-              <input type="hidden" name="requisition_id" value="{{ req.requisition_id }}">
-              <button type="submit" name="action" value="approve" class="btn btn-success btn-sm">
-                <i class="fas fa-check"></i> Approve
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <button type="button" class="btn btn-info btn-sm"
+                      onclick="viewRequisitionDetails('{{ req.requisition_id }}')"
+                      style="display:flex; align-items:center; gap:4px;">
+                <i class="fas fa-eye"></i> Details
               </button>
-              <button type="submit" name="action" value="reject" class="btn btn-danger btn-sm">
-                <i class="fas fa-times"></i> Reject
-              </button>
-            </form>
+
+              <form method="POST" action="{% url 'superadmin_dashboard' %}" class="approval-form" style="display:flex; gap:8px;">
+                {% csrf_token %}
+                <input type="hidden" name="requisition_id" value="{{ req.requisition_id }}">
+                <button type="submit" name="action" value="approve" class="btn btn-success btn-sm">
+                  <i class="fas fa-check"></i> Approve
+                </button>
+                <button type="submit" name="action" value="reject" class="btn btn-danger btn-sm">
+                  <i class="fas fa-times"></i> Reject
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <!-- HIDDEN: Requisition detailed HTML (copied into modal by JS) -->
+          <div class="details-html" style="display:none;">
+            <div style="padding:16px;">
+              <h3 style="margin-top:0;">Requisition #{{ req.requisition_id }}</h3>
+              <p><strong>Requester:</strong> {{ req.requested_by.first_name }} {{ req.requested_by.last_name }}</p>
+              <p><strong>Branch:</strong> {{ req.branch.name }}</p>
+              <p><strong>Date Requested:</strong> {{ req.created_at|date:"M d, Y" }}</p>
+              <p><strong>Date Needed:</strong> {{ req.needed_by|date:"M d, Y"|default:"Not specified" }}</p>
+
+              {# Group items by supplier using regroup #}
+              {% regroup req.items.all by supplier as supplier_list %}
+              <div style="margin-top:12px;">
+                <h4 style="margin-bottom:8px;">Items (grouped by supplier)</h4>
+                {% for group in supplier_list %}
+                  <div style="margin-bottom:12px;">
+                    <strong>Supplier: </strong>
+                    {% if group.grouper %}
+                      {{ group.grouper.name }}
+                    {% else %}
+                      No Supplier Assigned
+                    {% endif %}
+                    <table style="width:100%; border-collapse: collapse; margin-top:8px;">
+                      <thead>
+                        <tr style="background:#f5f5f5;">
+                          <th style="padding:8px; text-align:left; border:1px solid #eee;">Item</th>
+                          <th style="padding:8px; text-align:right; border:1px solid #eee;">Quantity</th>
+                          <th style="padding:8px; text-align:right; border:1px solid #eee;">Unit Cost</th>
+                          <th style="padding:8px; text-align:right; border:1px solid #eee;">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for ri in group.list %}
+                        <tr>
+                          <td style="padding:8px; border:1px solid #eee;">{{ ri.item.name }}</td>
+                          <td style="padding:8px; text-align:right; border:1px solid #eee;">{{ ri.quantity_requested }}</td>
+                          <td style="padding:8px; text-align:right; border:1px solid #eee;">₱{{ ri.item.unit_cost|default:"0.00" }}</td>
+                          <td style="padding:8px; text-align:right; border:1px solid #eee;">
+                            ₱{{ ri.quantity_requested|floatformat:2|add:"0"|floatformat:2|stringformat:"s"|default:"0" }}
+                            {# Use calculation fallback: display quantity*unit_cost if needed via JS or server later #}
+                          </td>
+                        </tr>
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
           </div>
         </div>
         {% endfor %}
@@ -758,7 +1094,7 @@
       <h3><i class="fas fa-exchange-alt"></i> Stock Override Requests ({{ pending_approvals.overrides.count }})</h3>
       <div class="approval-grid">
         {% for override in pending_approvals.overrides %}
-        <div class="approval-card">
+        <div class="approval-card" data-branch="{{ override.inventory.branch.branch_id }}" data-category="overrides">
           <div class="approval-header">
             <h4>{{ override.inventory.item.name }}</h4>
             <span class="badge badge-warning">Pending</span>
@@ -805,7 +1141,7 @@
       <h3><i class="fas fa-file-invoice-dollar"></i> Purchase Orders ({{ pending_approvals.purchase_orders.count }})</h3>
       <div class="approval-grid">
         {% for po in pending_approvals.purchase_orders %}
-        <div class="approval-card">
+        <div class="approval-card" data-branch="{{ po.branch.branch_id }}" data-category="purchase_orders">
           <div class="approval-header">
             <h4>PO #{{ po.po_id }}</h4>
             <span class="badge badge-warning">Pending</span>
@@ -815,8 +1151,8 @@
             <p><strong>Branch:</strong> {{ po.branch.name }}</p>
             <p><strong>Total Amount:</strong> ₱{{ po.total_amount|default:"0.00" }}</p>
             <p><strong>Created By:</strong> {{ po.created_by.first_name }} {{ po.created_by.last_name }}</p>
-            <p><strong>Requisition IDs:</strong> 
-              {% if po.requisitions.exists %}
+            <p><strong>Requisition IDs:</strong>
+              {% if po.requisitions.all %}
                 {% for req in po.requisitions.all %}
                   Req #{{ req.requisition_id }}{% if not forloop.last %}, {% endif %}
                 {% endfor %}
@@ -870,7 +1206,7 @@
       <h3><i class="fas fa-truck-loading"></i> Receiving Approvals ({{ pending_approvals.receiving_approvals.count }})</h3>
       <div class="approval-grid">
         {% for inspection in pending_approvals.receiving_approvals %}
-        <div class="approval-card">
+        <div class="approval-card" data-branch="{{ inspection.purchase_order.branch.branch_id }}" data-category="receiving_approvals">
           <div class="approval-header">
             <h4>Receiving Inspection #{{ inspection.inspection_id }}</h4>
             <span class="badge badge-warning">Pending</span>
@@ -924,7 +1260,7 @@
       <h3><i class="fas fa-undo-alt"></i> Return Slip Approvals ({{ pending_approvals.return_slip_approvals.count }})</h3>
       <div class="approval-grid">
         {% for return_slip in pending_approvals.return_slip_approvals %}
-        <div class="approval-card">
+        <div class="approval-card" data-branch="{{ return_slip.purchase_order.branch.branch_id }}" data-category="return_slip_approvals">
           <div class="approval-header">
             <h4>Return Slip #{{ return_slip.return_slip_number }}</h4>
             <span class="badge badge-warning">Pending</span>
@@ -1014,82 +1350,39 @@
           </div>
       </div>
   </div>
-</section>
 
-  <!-- Branches -->
-  <section id="branches" class="page">
-    <h1>Branches</h1>
-    <p>View and manage all branches here.</p>
-  </section>
-
-  <!-- Reports -->
-  <section id="reports" class="page">
-    <h1>Reports</h1>
-    <p>Generate and view reports here.</p>
-  </section>
-
-  <section id="logs" class="page">
-    <h1>Activity Logs</h1>
-    <p>View recent actions performed by employees.</p>
-
-    {% if logs %}
-    <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
-      <thead>
-        <tr style="background: #2c3e50; color: white;">
-          <th style="padding: 10px;">Actor</th>
-          <th style="padding: 10px;">Action</th>
-          <th style="padding: 10px;">Description</th>
-          <th style="padding: 10px;">Date & Time</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for log in logs %}
-        <tr style="border-bottom: 1px solid #ddd;">
-          <td style="padding: 10px;">
-            {% if log.actor_employee %}
-              {{ log.actor_employee.first_name }} {{ log.actor_employee.last_name }}
-            {% else %}
-              System
-            {% endif %}
-          </td>
-          <td style="padding: 10px;">{{ log.verb }}</td>
-          <td style="padding: 10px;">{{ log.description }}</td>
-          <td style="padding: 10px;">{{ log.created_at|date:"Y-m-d H:i:s" }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-      <p>No logs found.</p>
-    {% endif %}
-  </section>
-
-  <!-- PO Details Modal -->
-<div id="poDetailsModal" class="modal" style="display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5);">
-  <div class="modal-content" style="background-color: #fefefe; margin: 5% auto; padding: 0; border: 1px solid #888; width: 80%; max-width: 800px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
-    <div class="modal-header" style="background: linear-gradient(135deg, #000000 0%, #464646 100%); color: white; padding: 20px; border-radius: 8px 8px 0 0;">
-      <h2 style="margin: 0; display: flex; align-items: center; gap: 10px;">
-        <i class="fas fa-file-invoice"></i>
-        <span id="modalTitle">Purchase Order Details</span>
-      </h2>
-      <span class="close" onclick="closePOModal()" style="color: white; float: right; font-size: 28px; font-weight: bold; cursor: pointer; line-height: 1;">&times;</span>
-    </div>
-    <div class="modal-body" style="padding: 20px; max-height: 70vh; overflow-y: auto;">
-      <div id="poModalContent">
-        <!-- Content will be loaded via AJAX -->
-        <div style="text-align: center; padding: 40px;">
-          <i class="fas fa-spinner fa-spin" style="font-size: 24px; color: #3498db;"></i>
-          <p>Loading purchase order details...</p>
-        </div>
+  {# NEW: Requisition Details Modal (global) #}
+  <div id="reqDetailsModal" class="modal" style="display:none; position: fixed; z-index:1001; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5);">
+    <div class="modal-content" style="background:#fff; margin:5% auto; width:80%; max-width:900px; border-radius:8px; overflow:hidden;">
+      <div style="background: linear-gradient(135deg, #000000 0%, #464646 100%); color:white; padding:16px;">
+        <h2 style="margin:0;"><i class="fas fa-clipboard-list"></i> Requisition Details</h2>
+        <span class="close" onclick="closeReqModal()" style="float:right; cursor:pointer; font-size:22px; color:white;">&times;</span>
+      </div>
+      <div id="reqModalContent" style="padding:16px; max-height:70vh; overflow-y:auto;">
+        <!-- Filled by JS -->
+      </div>
+      <div style="padding:12px; background:#f8f9fa; text-align:right;">
+        <button onclick="closeReqModal()" class="btn btn-secondary">Close</button>
       </div>
     </div>
-    <div class="modal-footer" style="padding: 15px 20px; background: #f8f9fa; border-top: 1px solid #dee2e6; border-radius: 0 0 8px 8px; text-align: right;">
-      <button onclick="closePOModal()" class="btn btn-secondary" style="padding: 8px 16px;">Close</button>
+  </div>
+
+  {# NEW: Item Details Modal (global) #}
+  <div id="itemDetailsModal" class="modal" style="display:none; position: fixed; z-index:1001; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5);">
+    <div class="modal-content" style="background:#fff; margin:5% auto; width:80%; max-width:900px; border-radius:8px; overflow:hidden;">
+      <div style="background: linear-gradient(135deg, #000000 0%, #464646 100%); color:white; padding:16px;">
+        <h2 style="margin:0;"><i class="fas fa-cube"></i> Item Details</h2>
+        <span class="close" onclick="closeItemModal()" style="float:right; cursor:pointer; font-size:22px; color:white;">&times;</span>
+      </div>
+      <div id="itemModalContent" style="padding:16px; max-height:70vh; overflow-y:auto;">
+        <!-- Filled by JS -->
+      </div>
+      <div style="padding:12px; background:#f8f9fa; text-align:right;">
+        <button onclick="closeItemModal()" class="btn btn-secondary">Close</button>
+      </div>
     </div>
   </div>
-</div>
 
-</main>
   <script src="{% static 'main/superadmin.js' %}"></script>
 </body>
 </html>

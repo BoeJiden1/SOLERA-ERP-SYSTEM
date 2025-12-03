@@ -827,47 +827,45 @@
         
 
       document.querySelectorAll('[data-page]').forEach(function(el){
-        el.addEventListener('click', function(e){
-          e.preventDefault();
-          var page = el.getAttribute('data-page');
-          // set active on sidebar links
-          document.querySelectorAll('[data-page]').forEach(function(a){ a.classList.remove('active'); });
-          el.classList.add('active');
-          // hide pages
-          document.querySelectorAll('.page').forEach(function(p){ p.classList.remove('active'); });
-          var target = document.getElementById(page);
-          if(target) target.classList.add('active');
-          window.scrollTo(0,0);
+            el.addEventListener('click', function(e){
+                e.preventDefault();
+                var page = el.getAttribute('data-page');
+                // set active on sidebar links
+                document.querySelectorAll('[data-page]').forEach(function(a){ a.classList.remove('active'); });
+                el.classList.add('active');
+                // hide pages
+                document.querySelectorAll('.page').forEach(function(p){ p.classList.remove('active'); });
+                var target = document.getElementById(page);
+                if(target) target.classList.add('active');
+                window.scrollTo(0,0);
+            });
         });
-      });
 
-      // Activate section from URL so GET filters keep you on that page.
-      document.addEventListener('DOMContentLoaded', function() {
-        try {
-          const params = new URLSearchParams(window.location.search);
-          let section = params.get('section') || '';
-          if (!section && window.location.hash) section = window.location.hash.replace('#','');
-          if (section) {
-            const link = document.querySelector('[data-page="'+section+'"]');
-            if (link) {
-              // trigger the same handler to keep behavior consistent
-              link.click();
-            } else {
-              // fallback: directly activate target element if link not present
-              const target = document.getElementById(section);
-              if (target) {
-                document.querySelectorAll('[data-page]').forEach(a=>a.classList.remove('active'));
-                const sidebarLink = document.querySelector('[data-page="'+section+'"]');
-                if (sidebarLink) sidebarLink.classList.add('active');
-                document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
-                target.classList.add('active');
-              }
+      // Activate section from URL
+        document.addEventListener('DOMContentLoaded', function() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                let section = params.get('section') || '';
+                if (!section && window.location.hash) section = window.location.hash.replace('#','');
+                if (section) {
+                    const link = document.querySelector('[data-page="'+section+'"]');
+                    if (link) {
+                        link.click();
+                    } else {
+                        const target = document.getElementById(section);
+                        if (target) {
+                            document.querySelectorAll('[data-page]').forEach(a=>a.classList.remove('active'));
+                            const sidebarLink = document.querySelector('[data-page="'+section+'"]');
+                            if (sidebarLink) sidebarLink.classList.add('active');
+                            document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+                            target.classList.add('active');
+                        }
+                    }
+                }
+            } catch (err) {
+                // Silent fail
             }
-          }
-        } catch (err) {
-          console.warn('Failed to activate section from URL', err);
-        }
-      });
+        });
 
       // NEW: Delivery Modal Functions
       function openDeliveryModal(poId, supplierName) {
