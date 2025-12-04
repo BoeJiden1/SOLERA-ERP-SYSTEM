@@ -74,19 +74,34 @@ def create_requisition(request):
                     supplier = None
                     unit_cost = float(item.unit_cost or 0)
 
-                    # --- ADD THIS BLOCK HERE ---
                     quantity_int = int(quantity)
-                    inventory = item.inventories.filter(branch=employee.branch).first()
-                    stock_on_hand = inventory.stock_on_hand if inventory else 0
+                    
+                    # DEBUG LOG
+                    print(f"DEBUG: Processing item {item.name} (ID: {item_id}), quantity: {quantity_int}, requisition type: {requisition_type}")
+                    
+                    # --- CORRECTED STOCK VALIDATION ---
+                    if requisition_type == 'OUT':  # Only check stock for Stock Out requisitions
+                        inventory = item.inventories.filter(branch=employee.branch).first()
+                        stock_on_hand = inventory.stock_on_hand if inventory else 0
+                        
+                        print(f"DEBUG: OUT requisition - checking stock. Stock on hand: {stock_on_hand}, requested: {quantity_int}")
 
-                    if quantity_int > stock_on_hand:
-                        messages.warning(
-                            request,
-                            f"Requested quantity for {item.name} exceeds stock on hand ({stock_on_hand}). Skipping item."
-                        )
-                        print(f"Skipping {item.name}: requested {quantity_int}, stock {stock_on_hand}")
-                        continue
-                    # --- END BLOCK ---
+                        if quantity_int > stock_on_hand:
+                            messages.warning(
+                                request,
+                                f"Cannot request {quantity_int} of {item.name} for Stock Out - only {stock_on_hand} available in inventory. Skipping item."
+                            )
+                            print(f"Skipping {item.name}: requested {quantity_int}, stock {stock_on_hand} - OUT requisition")
+                            continue
+                        else:
+                            print(f"DEBUG: Stock check passed for OUT requisition")
+                    else:
+                        # For IN requisitions, no stock check needed (can request even with 0 stock)
+                        print(f"DEBUG: IN requisition - no stock check needed for {item.name}")
+                    
+                    # --- END STOCK VALIDATION ---
+                    
+                    # Find supplier for this item
                     if supplier_id:
                         try:
                             supplier_item = SupplierItem.objects.get(
@@ -96,27 +111,38 @@ def create_requisition(request):
                             )
                             supplier = supplier_item.supplier
                             unit_cost = float(supplier_item.unit_cost)
+                            print(f"DEBUG: Using specific supplier {supplier.name} for item {item.name}")
                         except SupplierItem.DoesNotExist:
                             messages.warning(
                                 request,
-                                f"Supplier with ID {supplier_id} does not supply item '{item.name}'. Skipping supplier."
+                                f"Supplier with ID {supplier_id} does not supply item '{item.name}'. Using default supplier."
                             )
-                            print(f"Supplier with ID {supplier_id} does not supply item '{item.name}'")
-                            supplier = None
+                            print(f"Supplier with ID {supplier_id} does not supply item '{item.name}' - looking for alternative")
+                            supplier_item = SupplierItem.objects.filter(item=item, is_active=True).first()
+                            if supplier_item:
+                                supplier = supplier_item.supplier
+                                unit_cost = float(supplier_item.unit_cost)
+                                print(f"DEBUG: Using alternative supplier {supplier.name}")
                     else:
+                        # No specific supplier selected, find the first active supplier for this item
                         supplier_item = SupplierItem.objects.filter(item=item, is_active=True).first()
                         if supplier_item:
                             supplier = supplier_item.supplier
                             unit_cost = float(supplier_item.unit_cost)
+                            print(f"DEBUG: Using default supplier {supplier.name}")
+                        else:
+                            print(f"DEBUG: No active supplier found for item {item.name}")
 
-                    # Override unit cost if provided in form
+                    # Override unit cost if provided in form (optional)
                     if i < len(unit_costs) and unit_costs[i]:
                         try:
                             unit_cost = float(unit_costs[i])
+                            print(f"DEBUG: Using form-provided unit cost: {unit_cost}")
                         except ValueError:
-                            pass
+                            print(f"DEBUG: Invalid unit cost provided, using supplier/item unit cost")
 
-                    item_total_cost = unit_cost * int(quantity)
+                    # Calculate item total
+                    item_total_cost = unit_cost * quantity_int
                     total_cost += item_total_cost
 
                     # Create RequisitionItem
@@ -124,11 +150,11 @@ def create_requisition(request):
                         requisition=requisition,
                         item=item,
                         supplier=supplier,
-                        quantity_requested=int(quantity),
+                        quantity_requested=quantity_int,
                         remarks=specifications[i] if i < len(specifications) else ''
                     )
 
-                    print(f"Added Item - ID: {item.item_id}, Name: {item.name}, Quantity: {quantity}, Supplier: {supplier}, Unit cost: {unit_cost}, Total cost: {item_total_cost}")
+                    print(f"Added Item - ID: {item.item_id}, Name: {item.name}, Quantity: {quantity_int}, Supplier: {supplier.name if supplier else 'None'}, Unit cost: {unit_cost}, Total cost: {item_total_cost}")
                     items_created += 1
 
                 except Item.DoesNotExist:
@@ -139,7 +165,11 @@ def create_requisition(request):
                     messages.warning(request, f'Invalid quantity for item: {e}')
                     print(f"Invalid quantity for item at index {i}: {e}")
                     continue
+                except Exception as e:
+                    print(f"Error processing item {item_id}: {str(e)}")
+                    continue
             
+            # Check if any valid items were added
             if items_created == 0:
                 requisition.delete()
                 messages.error(request, 'No valid items were added to the requisition.')
@@ -150,6 +180,8 @@ def create_requisition(request):
             requisition.total_cost = total_cost
             requisition.save()
             print(f"Requisition total cost updated: {total_cost}")
+            print(f"Requisition type: {requisition_type}")
+            print(f"Total items created: {items_created}")
 
             messages.success(
                 request,

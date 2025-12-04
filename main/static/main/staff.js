@@ -1,3 +1,5 @@
+// staff.js - Enhanced version with search-first approach
+
 // Supplier-items data (use json_script to ensure valid JSON)
 const supplierItems = (function(){
   try{
@@ -9,225 +11,246 @@ const supplierItems = (function(){
   }
 })();
 
+// Initialize item map with supplier info
 const itemMap = {};
+const allCategories = new Set();
 
-// Initialize item map from supplier items
+// Process supplier items
 supplierItems.forEach(si => {
-  if (!itemMap[si.supplier_id]) itemMap[si.supplier_id] = [];
+  const itemKey = `item_${si.item_id}`;
   
-  itemMap[si.supplier_id].push({
+  itemMap[itemKey] = {
     item_id: si.item_id,
-    name: si.item__name,
-    unit_cost: si.item__unit_cost,
-    unit: si.item__unit,
-    category: si.item__category__name,
+    name: si.item__name || 'Unknown Item',
+    unit_cost: parseFloat(si.item__unit_cost || 0),
+    unit: si.item__unit || '',
+    category: si.item__category__name || '',
     stock_on_hand: si.stock_on_hand || 0,
-    stock_display: si.stock_display || 'No stock for this branch',  // Use display text
+    stock_display: si.stock_display || 'No stock for this branch',
     has_inventory: si.has_inventory || false,
-    // Keep original properties
-    item__name: si.item__name,
-    item__unit: si.item__unit,
-    item__category__name: si.item__category__name,
-    item__unit_cost: si.item__unit_cost
-  });
+    supplier_id: si.supplier_id || '',
+    supplier_name: si.supplier__name || 'Unknown Supplier'  // Now this should work!
+  };
+  
+  // Add category to set
+  if (itemMap[itemKey].category) {
+    allCategories.add(itemMap[itemKey].category);
+  }
 });
 
-// Add sample data for demo if no data exists
-if (Object.keys(itemMap).length === 0) {
-  console.warn('No supplier items found, using demo data');
-  itemMap['1'] = [
-    {item_id:1, name:"Light Bulb", unit_cost:5, unit:"pcs", category:"Electronics"},
-    {item_id:2, name:"Paper A4", unit_cost:10, unit:"box", category:"Office"},
-    {item_id:3, name:"Pen", unit_cost:1, unit:"pcs", category:"Office"},
-    {item_id:4, name:"Bulb LED", unit_cost:8, unit:"pcs", category:"Electronics"}
-  ];
-  itemMap['2'] = [
-    {item_id:5, name:"Screwdriver", unit_cost:15, unit:"pcs", category:"Tools"},
-    {item_id:6, name:"Hammer", unit_cost:20, unit:"pcs", category:"Tools"}
-  ];
+// Debug: Log what was processed
+console.log(`Processed ${Object.keys(itemMap).length} items from supplier data`);
+console.log(`Sample item:`, Object.values(itemMap)[0]);
+
+// Function to get all items (flattened array)
+function getAllItems() {
+  return Object.values(itemMap);
 }
 
-// Set current date and initialize event listeners
-document.addEventListener('DOMContentLoaded', function() {
-  const now = new Date();
-  const formattedDate = now.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  });
-  document.getElementById('date-requested').value = formattedDate;
+// Function to filter items based on search criteria
+function filterItems(searchTerm = '', supplierId = '', category = '') {
+  let items = getAllItems();
   
-  // Initialize supplier items for existing item boxes
-  document.querySelectorAll('.item-box').forEach(box => {
-    box.currentSupplierItems = [];
-    box.filteredItems = [];
-  });
+  if (searchTerm) {
+    const term = searchTerm.toLowerCase();
+    items = items.filter(item => 
+      item.name.toLowerCase().includes(term) ||
+      (item.category && item.category.toLowerCase().includes(term)) ||
+      (item.unit && item.unit.toLowerCase().includes(term)) ||
+      (item.supplier_name && item.supplier_name.toLowerCase().includes(term))
+    );
+  }
   
-  // Calculate total costs when quantity changes
-  document.addEventListener('input', function(e) {
-    if (e.target.classList.contains('quantity-input')) {
-      calculateItemTotal(e.target);
-      calculateGrandTotal();
-    }
-  });
+  if (supplierId) {
+    items = items.filter(item => item.supplier_id == supplierId);
+  }
   
-  // Handle supplier selection from the searchable dropdown
-  document.addEventListener('change', function(e) {
-    if (e.target.classList.contains('supplier-id-hidden')) {
-      const supplierId = e.target.value;
-      const itemBox = e.target.closest('.item-box');
-      loadSupplierItems(supplierId, itemBox);
-    }
-  });
+  if (category) {
+    items = items.filter(item => item.category === category);
+  }
+  
+  return items;
+}
 
-  // Handle item selection from table
-  document.addEventListener('click', function(e) {
-    if (e.target.classList.contains('select-item-btn')) {
-      const itemBox = e.target.closest('.item-box');
-      const row = e.target.closest('tr');
+// Function to populate category filter
+function populateCategoryFilter(itemBox) {
+  const categoryFilter = itemBox.querySelector('.category-filter-select');
+  if (!categoryFilter) return;
+  
+  // Clear existing options except the first one
+  while (categoryFilter.options.length > 1) {
+    categoryFilter.remove(1);
+  }
+  
+  // Add categories sorted alphabetically
+  const sortedCategories = Array.from(allCategories).sort();
+  sortedCategories.forEach(category => {
+    if (category) {
+      const option = document.createElement('option');
+      option.value = category;
+      option.textContent = category;
+      categoryFilter.appendChild(option);
+    }
+  });
+}
+
+// Function to render items table
+function renderItemsTable(items, itemBox) {
+  const itemsTableBody = itemBox.querySelector('.items-table-body');
+  const itemsNoResults = itemBox.querySelector('.items-no-results');
+  const itemsLoading = itemBox.querySelector('.items-loading');
+  
+  if (!itemsTableBody) return;
+  
+  itemsTableBody.innerHTML = '';
+  
+  if (itemsLoading) itemsLoading.style.display = 'none';
+  
+  if (items && items.length > 0) {
+    items.forEach(item => {
+      const stockDisplay = item.stock_display || 
+        (item.stock_on_hand === 0 ? 'No stock' : item.stock_on_hand.toString());
       
-      if (row) {
-        const itemId = row.dataset.itemId;
-        const itemName = row.dataset.itemName;
-        const category = row.dataset.category;
-        const unit = row.dataset.unit;
-        const unitCost = row.dataset.unitCost;
-        
-        selectItem(itemBox, {
-          item_id: itemId,
-          name: itemName,
-          category: category,
-          unit: unit,
-          unit_cost: unitCost
-        });
-      }
-    }
-    
-    // Handle change item button
-    if (e.target.classList.contains('change-item-btn')) {
-      const itemBox = e.target.closest('.item-box');
-      showItemTable(itemBox);
-    }
-    
-    // Handle filter items button
-    if (e.target.classList.contains('filter-items-btn')) {
-      const itemBox = e.target.closest('.item-box');
-      filterItemsTable(itemBox);
-    }
-    
-    // Handle "Add Another Item" button in table view
-    if (e.target.classList.contains('add-another-item-btn')) {
-      const itemBox = e.target.closest('.item-box');
-      addNewItemBoxFromSupplier(itemBox);
-    }
-    
-    // Handle "Add Another Item" button in selected item view
-    if (e.target.classList.contains('add-another-from-supplier-btn')) {
-      const itemBox = e.target.closest('.item-box');
-      addNewItemBoxFromSupplier(itemBox);
-    }
-  });
-
-  // Handle Enter key in items search
-  document.addEventListener('keypress', function(e) {
-    if (e.target.classList.contains('items-search-input') && e.key === 'Enter') {
-      const itemBox = e.target.closest('.item-box');
-      filterItemsTable(itemBox);
-    }
-  });
-
-  // Add new item box
-  document.getElementById('addItem').addEventListener('click', function() {
-    addNewItemBox();
-  });
-  
-  // Remove item event listeners
-  document.querySelectorAll('.remove-item').forEach(button => {
-    button.addEventListener('click', function(e) {
-      e.preventDefault();
-      const itemsContainer = document.getElementById('reqItems');
-      if (itemsContainer.querySelectorAll('.item-box').length > 1) {
-        this.closest('.item-box').remove();
-        calculateGrandTotal();
-      } else {
-        alert('You need at least one item in the requisition.');
-      }
+      const stockCellClass = (item.stock_on_hand === 0 || item.stock_display?.includes('No stock')) ? 
+        'no-stock' : 'has-stock';
+      
+      const row = document.createElement('tr');
+      row.dataset.itemId = item.item_id;
+      row.dataset.itemName = item.name;
+      row.dataset.category = item.category || '';
+      row.dataset.unit = item.unit || '';
+      row.dataset.unitCost = item.unit_cost || 0;
+      row.dataset.supplierId = item.supplier_id;
+      row.dataset.supplierName = item.supplier_name;
+      
+      row.innerHTML = `
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">
+          <strong>${item.name}</strong>
+        </td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">
+          ${item.category || '—'}
+        </td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">
+          ${item.supplier_name || 'No Supplier'}
+        </td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">
+          ${item.unit || '—'}
+        </td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">
+          $${parseFloat(item.unit_cost || 0).toFixed(2)}
+        </td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center; 
+            ${stockCellClass === 'no-stock' ? 'color: #dc3545; font-style: italic;' : 'font-weight: bold;'}">
+          ${stockDisplay}
+        </td>
+        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">
+          <button type="button" class="btn small select-item-btn">Select</button>
+        </td>
+      `;
+      itemsTableBody.appendChild(row);
     });
-  });
-  
-  // Form submission
-  document.getElementById('requisitionForm')?.addEventListener('submit', function(e) {
-  e.preventDefault();
-  
-  // Validate the form first
-  if (!validateRequisitionForm()) {
-    return;
+    
+    if (itemsNoResults) itemsNoResults.style.display = 'none';
+  } else {
+    if (itemsNoResults) {
+      itemsNoResults.style.display = 'block';
+      itemsNoResults.innerHTML = 'No items found. Try adjusting your search filters.';
+    }
   }
+}
 
-  // All good — show confirmation modal
-  showSummaryModal();
-});
+// Function to load and display items with filters
+function loadItemsWithFilters(itemBox) {
+  const globalSearch = itemBox.querySelector('.global-items-search');
+  const supplierFilter = itemBox.querySelector('.supplier-filter-select');
+  const categoryFilter = itemBox.querySelector('.category-filter-select');
+  const itemsLoading = itemBox.querySelector('.items-loading');
   
-  // Modal functionality
-  const modal = document.getElementById('summaryModal');
-  const closeBtn = modal.querySelector('.close');
-  const editBtn = document.getElementById('editRequisition');
-  const confirmBtn = document.getElementById('confirmSubmit');
+  if (itemsLoading) itemsLoading.style.display = 'block';
   
-  closeBtn.addEventListener('click', function() {
-    modal.style.display = 'none';
-  });
+  // Get filter values
+  const searchTerm = globalSearch ? globalSearch.value.trim() : '';
+  const supplierId = supplierFilter ? supplierFilter.value : '';
+  const category = categoryFilter ? categoryFilter.value : '';
   
-  editBtn.addEventListener('click', function() {
-    modal.style.display = 'none';
-  });
+  // Apply filters
+  const filteredItems = filterItems(searchTerm, supplierId, category);
   
-  if (confirmBtn) {
-    confirmBtn.addEventListener('click', function handleConfirmClick() {
-      // Prevent double clicks
-      if (confirmBtn.dataset.submitted === '1') return;
-      confirmBtn.dataset.submitted = '1';
+  // Render after a short delay to show loading state
+  setTimeout(() => {
+    renderItemsTable(filteredItems, itemBox);
+  }, 300);
+}
 
-      // Show loading state
-      confirmBtn.textContent = 'Submitting...';
-      confirmBtn.disabled = true;
-
-      // Submit the form using form.submit() to bypass the JS submit handler
-      const form = document.getElementById('requisitionForm');
-      if (form) {
-        // Optionally add a flag input to server-side if needed
-        let hiddenFlag = form.querySelector('input[name="client_submit_flag"]');
-        if (!hiddenFlag) {
-          hiddenFlag = document.createElement('input');
-          hiddenFlag.type = 'hidden';
-          hiddenFlag.name = 'client_submit_flag';
-          hiddenFlag.value = '1';
-          form.appendChild(hiddenFlag);
-        }
-
-        // Use native submit (bypasses submit event listeners)
-        form.submit();
-      } else {
-        // fallback: re-enable button and show error
-        confirmBtn.disabled = false;
-        confirmBtn.dataset.submitted = '0';
-        confirmBtn.textContent = 'Confirm Submission';
-        alert('Form not found; cannot submit.');
-      }
-    });
-  }
+// Function to select an item
+function selectItem(itemBox, item) {
+  const selectedItemDetails = itemBox.querySelector('.selected-item-details');
+  const itemsTableContainer = itemBox.querySelector('.items-table-container');
   
-  window.addEventListener('click', function(e) {
-    if (e.target === modal) {
-      modal.style.display = 'none';
+  // Fill in the form fields
+  itemBox.querySelector('.item-input').value = item.name;
+  itemBox.querySelector('.item-id-hidden').value = item.item_id;
+  itemBox.querySelector('.category-input').value = item.category || '';
+  itemBox.querySelector('.category-hidden').value = item.category || '';
+  itemBox.querySelector('.unit-input').value = item.unit || '';
+  itemBox.querySelector('.unit-hidden').value = item.unit || '';
+  itemBox.querySelector('.unit-cost-input').value = item.unit_cost || '';
+  itemBox.querySelector('.supplier-input').value = item.supplier_name || '';
+  itemBox.querySelector('.supplier-name-hidden').value = item.supplier_name || '';
+  itemBox.querySelector('.supplier-id-hidden').value = item.supplier_id || '';
+  
+  // Calculate initial total
+  calculateItemTotal(itemBox.querySelector('.quantity-input'));
+  
+  // Show selected item details and hide table
+  if (selectedItemDetails) selectedItemDetails.style.display = 'block';
+  if (itemsTableContainer) itemsTableContainer.style.display = 'none';
+}
+
+// Helper function to filter items table (for search within results)
+function filterItemsTable(itemBox) {
+  const searchInput = itemBox.querySelector('.items-search-input');
+  const query = searchInput.value.trim().toLowerCase();
+  const itemsTableBody = itemBox.querySelector('.items-table-body');
+  
+  if (!itemsTableBody) return;
+  
+  const rows = itemsTableBody.querySelectorAll('tr');
+  let visibleCount = 0;
+  
+  rows.forEach(row => {
+    const itemName = row.querySelector('td:first-child')?.textContent.toLowerCase() || '';
+    const category = row.querySelector('td:nth-child(2)')?.textContent.toLowerCase() || '';
+    const supplier = row.querySelector('td:nth-child(3)')?.textContent.toLowerCase() || '';
+    const unit = row.querySelector('td:nth-child(4)')?.textContent.toLowerCase() || '';
+    
+    if (!query || 
+        itemName.includes(query) || 
+        category.includes(query) || 
+        supplier.includes(query) || 
+        unit.includes(query)) {
+      row.style.display = '';
+      visibleCount++;
+    } else {
+      row.style.display = 'none';
     }
   });
   
-  // Initialize supplier search for existing item boxes
-  document.querySelectorAll('.item-box').forEach(box => {
-    initializeSupplierSearch(box);
-  });
-});
+  // Show/hide no results message
+  const noResults = itemBox.querySelector('.items-no-results');
+  if (noResults) {
+    noResults.style.display = visibleCount === 0 ? 'block' : 'none';
+  }
+}
+
+// Helper function to show item table again (for change item)
+function showItemTable(itemBox) {
+  const selectedItemDetails = itemBox.querySelector('.selected-item-details');
+  const itemsTableContainer = itemBox.querySelector('.items-table-container');
+  
+  if (selectedItemDetails) selectedItemDetails.style.display = 'none';
+  if (itemsTableContainer) itemsTableContainer.style.display = 'block';
+}
 
 // Helper function to add a new item box
 function addNewItemBox() {
@@ -247,44 +270,40 @@ function addNewItemBox() {
     textarea.value = '';
   });
   
-  // Reset item table and details
+  // Reset filters
+  const globalSearch = newItemBox.querySelector('.global-items-search');
+  const supplierFilter = newItemBox.querySelector('.supplier-filter-select');
+  const categoryFilter = newItemBox.querySelector('.category-filter-select');
+  
+  if (globalSearch) globalSearch.value = '';
+  if (supplierFilter) supplierFilter.value = '';
+  if (categoryFilter) categoryFilter.value = '';
+  
+  // Reset item table
   const itemsTableBody = newItemBox.querySelector('.items-table-body');
   if (itemsTableBody) itemsTableBody.innerHTML = '';
-  
-  const itemsTableContainer = newItemBox.querySelector('.items-table-container');
-  if (itemsTableContainer) itemsTableContainer.style.display = 'none';
-  
-  const itemsNotSelected = newItemBox.querySelector('.items-not-selected');
-  if (itemsNotSelected) itemsNotSelected.style.display = 'block';
   
   const selectedItemDetails = newItemBox.querySelector('.selected-item-details');
   if (selectedItemDetails) selectedItemDetails.style.display = 'none';
   
-  const itemsSearchInput = newItemBox.querySelector('.items-search-input');
-  if (itemsSearchInput) itemsSearchInput.value = '';
+  const itemsTableContainer = newItemBox.querySelector('.items-table-container');
+  if (itemsTableContainer) itemsTableContainer.style.display = 'block';
   
-  // Hide "Add Another Item" button in table view
-  const addAnotherBtn = newItemBox.querySelector('.add-another-item-btn');
-  if (addAnotherBtn) addAnotherBtn.style.display = 'none';
-  
-  // Reset supplier search
-  const supplierSearch = newItemBox.querySelector('.supplier-search');
-  const supplierHidden = newItemBox.querySelector('.supplier-id-hidden');
-  if (supplierSearch) supplierSearch.value = '';
-  if (supplierHidden) supplierHidden.value = '';
-  
-  // Initialize supplier items for new box
-  newItemBox.currentSupplierItems = [];
-  newItemBox.filteredItems = [];
-  
-  // Update total cost
+  // Reset total cost
   newItemBox.querySelector('.total-cost').value = '0.00';
   
   itemsContainer.appendChild(newItemBox);
   
-  // Add event listener to remove button
+  // Populate category filter for new box
+  populateCategoryFilter(newItemBox);
+  
+  // Load initial items
+  loadItemsWithFilters(newItemBox);
+  
+  // Add remove button listener
   newItemBox.querySelector('.remove-item').addEventListener('click', function(e) {
     e.preventDefault();
+    const itemsContainer = document.getElementById('reqItems');
     if (itemsContainer.querySelectorAll('.item-box').length > 1) {
       this.closest('.item-box').remove();
       calculateGrandTotal();
@@ -293,236 +312,34 @@ function addNewItemBox() {
     }
   });
   
-  // Re-initialize supplier search for the new item box
-  initializeSupplierSearch(newItemBox);
+  // Re-attach event listeners for the new item box
+  attachItemBoxEventListeners(newItemBox);
   
+  calculateGrandTotal();
   return newItemBox;
 }
 
 // Helper function to add new item box from existing supplier
 function addNewItemBoxFromSupplier(sourceItemBox) {
   const supplierId = sourceItemBox.querySelector('.supplier-id-hidden').value;
-  const supplierName = sourceItemBox.querySelector('.supplier-search').value;
+  const supplierName = sourceItemBox.querySelector('.supplier-input').value;
   
   if (!supplierId) {
-    alert('Please select a supplier first.');
+    alert('Please select an item first to copy its supplier.');
     return;
   }
   
   const newItemBox = addNewItemBox();
   
-  // Set the supplier information in the new box
-  const supplierHidden = newItemBox.querySelector('.supplier-id-hidden');
-  const supplierSearch = newItemBox.querySelector('.supplier-search');
-  
-  supplierHidden.value = supplierId;
-  supplierSearch.value = supplierName;
+  // Set the supplier filter in the new box
+  const supplierFilter = newItemBox.querySelector('.supplier-filter-select');
+  if (supplierFilter) supplierFilter.value = supplierId;
   
   // Load items for this supplier
-  loadSupplierItems(supplierId, newItemBox);
+  loadItemsWithFilters(newItemBox);
 }
 
-// Helper function to load items for a selected supplier and show table
-function loadSupplierItems(supplierId, itemBox) {
-  const itemsTableBody = itemBox.querySelector('.items-table-body');
-  const itemsTableContainer = itemBox.querySelector('.items-table-container');
-  const itemsNotSelected = itemBox.querySelector('.items-not-selected');
-  const itemsNoResults = itemBox.querySelector('.items-no-results');
-  const itemsSearchInput = itemBox.querySelector('.items-search-input');
-  const addAnotherBtn = itemBox.querySelector('.add-another-item-btn');
-
-  console.log('Loading items for supplier:', supplierId, 'Available items:', itemMap[supplierId]);
-
-  // Clear previous values and reset search
-  itemsTableBody.innerHTML = '';
-  if (itemsSearchInput) itemsSearchInput.value = '';
-  
-  itemBox.currentSupplierItems = itemMap[supplierId] || [];
-  itemBox.filteredItems = [...itemBox.currentSupplierItems];
-
-  // Show items in table
-  if (itemBox.currentSupplierItems.length > 0) {
-    renderItemsTable(itemBox);
-    itemsTableContainer.style.display = 'block';
-    itemsNotSelected.style.display = 'none';
-    if (itemsNoResults) itemsNoResults.style.display = 'none';
-    
-    // Show "Add Another Item" button
-    if (addAnotherBtn) addAnotherBtn.style.display = 'inline-block';
-  } else {
-    itemsTableContainer.style.display = 'block';
-    itemsNotSelected.style.display = 'none';
-    if (itemsNoResults) itemsNoResults.style.display = 'block';
-    
-    // Hide "Add Another Item" button if no items
-    if (addAnotherBtn) addAnotherBtn.style.display = 'none';
-  }
-}
-
-function renderItemsTable(itemBox) {
-  const itemsTableBody = itemBox.querySelector('.items-table-body');
-  const itemsNoResults = itemBox.querySelector('.items-no-results');
-  
-  itemsTableBody.innerHTML = '';
-  
-  if (itemBox.filteredItems.length > 0) {
-    itemBox.filteredItems.forEach(item => {
-      // Use stock_display if available, otherwise format stock_on_hand
-      let stockDisplay;
-      if (item.stock_display) {
-        stockDisplay = item.stock_display;
-      } else {
-        const stock = item.stock_on_hand || 0;
-        stockDisplay = stock === 0 ? 'No stock for this branch' : stock.toString();
-      }
-      
-      // Optional: Add styling for no stock items
-      const stockCellClass = (item.stock_on_hand === 0 || item.stock_display?.includes('No stock')) ? 
-        'no-stock' : 'has-stock';
-      
-      const row = document.createElement('tr');
-      row.dataset.itemId = item.item_id;
-      row.dataset.itemName = item.name || item.item__name;
-      row.dataset.category = item.category || item.item__category__name;
-      row.dataset.unit = item.unit || item.item__unit;
-      row.dataset.unitCost = item.unit_cost || item.item__unit_cost;
-      row.dataset.stock = item.stock_on_hand || 0;
-
-      row.innerHTML = `
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.name || item.item__name}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.category || item.item__category__name || '—'}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">${item.unit || item.item__unit || '—'}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">$${parseFloat(item.unit_cost || item.item__unit_cost || 0).toFixed(2)}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center; ${stockCellClass === 'no-stock' ? 'color: #dc3545; font-style: italic;' : 'font-weight: bold;'}">
-          ${stockDisplay}
-        </td>
-        <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">
-          <button type="button" class="btn small select-item-btn">Select</button>
-        </td>
-      `;
-      itemsTableBody.appendChild(row);
-    });
-    if (itemsNoResults) itemsNoResults.style.display = 'none';
-  } else {
-    if (itemsNoResults) itemsNoResults.style.display = 'block';
-  }
-}
-
-// Helper function to filter items table
-function filterItemsTable(itemBox) {
-  const searchInput = itemBox.querySelector('.items-search-input');
-  const query = searchInput.value.trim().toLowerCase();
-  
-  if (!itemBox.currentSupplierItems) return;
-  
-  if (query === '') {
-    itemBox.filteredItems = [...itemBox.currentSupplierItems];
-  } else {
-    itemBox.filteredItems = itemBox.currentSupplierItems.filter(item => 
-      item.name.toLowerCase().includes(query) ||
-      (item.category && item.category.toLowerCase().includes(query)) ||
-      (item.unit && item.unit.toLowerCase().includes(query))
-    );
-  }
-  
-  renderItemsTable(itemBox);
-}
-
-// Helper function to select an item and show details
-function selectItem(itemBox, item) {
-  const selectedItemDetails = itemBox.querySelector('.selected-item-details');
-  const itemsTableContainer = itemBox.querySelector('.items-table-container');
-  
-  // Fill in the form fields
-  itemBox.querySelector('.item-input').value = item.name;
-  itemBox.querySelector('.item-id-hidden').value = item.item_id;
-  itemBox.querySelector('.category-input').value = item.category || '';
-  itemBox.querySelector('.category-hidden').value = item.category || '';
-  itemBox.querySelector('.unit-input').value = item.unit || '';
-  itemBox.querySelector('.unit-hidden').value = item.unit || '';
-  itemBox.querySelector('.unit-cost-input').value = item.unit_cost || '';
-  
-  // Calculate initial total
-  calculateItemTotal(itemBox.querySelector('.quantity-input'));
-  
-  // Show selected item details and hide table
-  selectedItemDetails.style.display = 'block';
-  itemsTableContainer.style.display = 'none';
-}
-
-// Helper function to show item table again (for change item)
-function showItemTable(itemBox) {
-  const selectedItemDetails = itemBox.querySelector('.selected-item-details');
-  const itemsTableContainer = itemBox.querySelector('.items-table-container');
-  
-  selectedItemDetails.style.display = 'none';
-  itemsTableContainer.style.display = 'block';
-}
-
-// Helper function to initialize supplier search for an item box
-function initializeSupplierSearch(itemBox) {
-  const dropdown = itemBox.querySelector('.supplier-dropdown');
-  if (!dropdown) return;
-  
-  const input = dropdown.querySelector('.supplier-search');
-  const hidden = dropdown.querySelector('.supplier-id-hidden');
-  const panel = dropdown.querySelector('.supplier-search-results');
-  const tbody = panel ? panel.querySelector('tbody') : null;
-  const noResults = panel ? panel.querySelector('.supplier-no-results') : null;
-
-  if (!input || !panel || !tbody) return;
-
-  // show panel on focus
-  input.addEventListener('focus', function() { 
-    panel.style.display = 'block';
-    filterRows('');
-  });
-
-  // filter as user types
-  input.addEventListener('input', function() {
-    var q = (this.value || '').trim().toLowerCase();
-    filterRows(q);
-  });
-
-  function filterRows(query) {
-    var rows = Array.from(tbody.querySelectorAll('tr.supplier-row'));
-    var matches = 0;
-    rows.forEach(function(r) {
-      var name = (r.dataset.name || '').toLowerCase();
-      var contact = (r.dataset.contact || '').toLowerCase();
-      var email = (r.dataset.email || '').toLowerCase();
-      if (!query || name.indexOf(query) !== -1 || contact.indexOf(query) !== -1 || email.indexOf(query) !== -1) {
-        r.style.display = '';
-        matches++;
-      } else {
-        r.style.display = 'none';
-      }
-    });
-    if (noResults) noResults.style.display = (matches === 0 ? 'block' : 'none');
-    panel.style.display = 'block';
-  }
-
-  // click row -> select supplier
-  tbody.querySelectorAll('tr.supplier-row').forEach(function(row) {
-    row.addEventListener('click', function() {
-      var id = this.dataset.id;
-      var name = this.dataset.name;
-      if (id) {
-        hidden.value = id;
-        input.value = name;
-        
-        // Trigger change event to load items
-        const event = new Event('change', { bubbles: true });
-        hidden.dispatchEvent(event);
-      } else {
-        hidden.value = '';
-        input.value = '';
-      }
-      panel.style.display = 'none';
-    });
-  });
-}
-
+// Helper function to calculate item total
 function calculateItemTotal(input) {
   const itemBox = input.closest('.item-box');
   const quantity = parseFloat(itemBox.querySelector('.quantity-input').value) || 0;
@@ -532,96 +349,108 @@ function calculateItemTotal(input) {
   itemBox.querySelector('.total-cost').value = totalCost.toFixed(2);
 }
 
+// Helper function to calculate grand total
 function calculateGrandTotal() {
   let grandTotal = 0;
   document.querySelectorAll('.total-cost').forEach(input => {
     grandTotal += parseFloat(input.value) || 0;
   });
   
-  document.getElementById('grandTotal').textContent = `$${grandTotal.toFixed(2)}`;
+  const grandTotalElement = document.getElementById('grandTotal');
+  if (grandTotalElement) {
+    grandTotalElement.textContent = `$${grandTotal.toFixed(2)}`;
+  }
 }
 
+// Function to show summary modal
 function showSummaryModal() {
-  // Populate modal with form data - USING CORRECT FIELD NAMES
-  document.getElementById('summary-requester').textContent = document.querySelector('input[name="requester_name"]').value;
-  document.getElementById('summary-date-requested').textContent = document.getElementById('date-requested').value;
-  document.getElementById('summary-priority').textContent = document.querySelector('select[name="priority_level"]').options[document.querySelector('select[name="priority_level"]').selectedIndex].text;
-  
-  // USE THE ACTUAL TITLE FIELD
+  // Populate modal with form data
+  const requesterName = document.querySelector('input[name="requester_name"]');
+  const dateRequested = document.getElementById('date-requested');
+  const prioritySelect = document.querySelector('select[name="priority_level"]');
   const titleInput = document.querySelector('input[name="title"]');
-  document.getElementById('summary-title').textContent = titleInput ? titleInput.value : 'No title provided';
+  const dateNeeded = document.querySelector('input[name="needed_by"]');
+  const typeSelect = document.querySelector('select[name="type"]');
   
-  document.getElementById('summary-date-needed').textContent = document.querySelector('input[name="needed_by"]').value;
+  if (requesterName) document.getElementById('summary-requester').textContent = requesterName.value;
+  if (dateRequested) document.getElementById('summary-date-requested').textContent = dateRequested.value;
+  if (prioritySelect) document.getElementById('summary-priority').textContent = prioritySelect.options[prioritySelect.selectedIndex].text;
+  if (titleInput) document.getElementById('summary-title').textContent = titleInput.value || 'No title provided';
+  if (dateNeeded) document.getElementById('summary-date-needed').textContent = dateNeeded.value;
+  if (typeSelect) document.getElementById('summary-type').textContent = typeSelect.options[typeSelect.selectedIndex].text;
   
   // Populate items
   const summaryItems = document.getElementById('summary-items');
-  summaryItems.innerHTML = '';
-  
-  // Add header
-  const headerRow = document.createElement('div');
-  headerRow.className = 'summary-item-row header';
-  headerRow.innerHTML = `
-    <div>Item</div>
-    <div>Quantity</div>
-    <div>Unit Cost</div>
-    <div>Total</div>
-  `;
-  summaryItems.appendChild(headerRow);
-  
-  // Add items
-  let totalCost = 0;
-  let hasValidItems = false;
-  
-  document.querySelectorAll('.item-box').forEach(itemBox => {
-    const itemIdEl = itemBox.querySelector('.item-id-hidden');
-    const itemNameEl = itemBox.querySelector('.item-input');
-    const quantityEl = itemBox.querySelector('.quantity-input');
-    const unitCostEl = itemBox.querySelector('.unit-cost-input');
-    const totalCostEl = itemBox.querySelector('.total-cost');
+  if (summaryItems) {
+    summaryItems.innerHTML = '';
     
-    const itemId = itemIdEl ? itemIdEl.value.trim() : '';
-    const itemName = itemNameEl ? itemNameEl.value : 'No item selected';
-    const quantity = quantityEl ? quantityEl.value : '0';
-    const unitCost = unitCostEl ? parseFloat(unitCostEl.value).toFixed(2) : '0.00';
-    const itemTotal = totalCostEl ? parseFloat(totalCostEl.value).toFixed(2) : '0.00';
+    // Add header
+    const headerRow = document.createElement('div');
+    headerRow.className = 'summary-item-row header';
+    headerRow.innerHTML = `
+      <div><strong>Item</strong></div>
+      <div><strong>Quantity</strong></div>
+      <div><strong>Supplier</strong></div>
+      <div><strong>Total</strong></div>
+    `;
+    summaryItems.appendChild(headerRow);
     
-    // Only show items that have been selected
-    if (itemId && quantity && parseFloat(quantity) > 0) {
-      hasValidItems = true;
-      totalCost += parseFloat(itemTotal);
+    // Add items
+    let totalCost = 0;
+    let hasValidItems = false;
+    
+    document.querySelectorAll('.item-box').forEach(itemBox => {
+      const itemIdEl = itemBox.querySelector('.item-id-hidden');
+      const itemNameEl = itemBox.querySelector('.item-input');
+      const quantityEl = itemBox.querySelector('.quantity-input');
+      const supplierEl = itemBox.querySelector('.supplier-input');
+      const totalCostEl = itemBox.querySelector('.total-cost');
       
-      const itemRow = document.createElement('div');
-      itemRow.className = 'summary-item-row';
-      itemRow.innerHTML = `
-        <div>${itemName}</div>
-        <div>${quantity}</div>
-        <div>$${unitCost}</div>
-        <div>$${itemTotal}</div>
-      `;
-      summaryItems.appendChild(itemRow);
+      const itemId = itemIdEl ? itemIdEl.value.trim() : '';
+      const itemName = itemNameEl ? itemNameEl.value : 'No item selected';
+      const quantity = quantityEl ? quantityEl.value : '0';
+      const supplier = supplierEl ? supplierEl.value : 'No supplier';
+      const itemTotal = totalCostEl ? parseFloat(totalCostEl.value).toFixed(2) : '0.00';
+      
+      // Only show items that have been selected
+      if (itemId && quantity && parseFloat(quantity) > 0) {
+        hasValidItems = true;
+        totalCost += parseFloat(itemTotal);
+        
+        const itemRow = document.createElement('div');
+        itemRow.className = 'summary-item-row';
+        itemRow.innerHTML = `
+          <div>${itemName}</div>
+          <div>${quantity}</div>
+          <div>${supplier}</div>
+          <div>$${itemTotal}</div>
+        `;
+        summaryItems.appendChild(itemRow);
+      }
+    });
+    
+    // Show warning if no valid items
+    if (!hasValidItems) {
+      const warningRow = document.createElement('div');
+      warningRow.className = 'summary-item-row';
+      warningRow.style.color = '#dc3545';
+      warningRow.style.fontWeight = 'bold';
+      warningRow.innerHTML = `<div colspan="4" style="text-align: center;">No valid items selected. Please add at least one item.</div>`;
+      summaryItems.appendChild(warningRow);
     }
-  });
-  
-  // Show warning if no valid items
-  if (!hasValidItems) {
-    const warningRow = document.createElement('div');
-    warningRow.className = 'summary-item-row';
-    warningRow.style.color = '#dc3545';
-    warningRow.style.fontWeight = 'bold';
-    warningRow.innerHTML = `<div colspan="4" style="text-align: center;">No valid items selected. Please add at least one item.</div>`;
-    summaryItems.appendChild(warningRow);
-  }
-  
-  document.getElementById('summary-total-cost').textContent = `$${totalCost.toFixed(2)}`;
-  
-  // Show modal only if there are valid items
-  if (hasValidItems) {
-    document.getElementById('summaryModal').style.display = 'block';
-  } else {
-    alert('Please add at least one valid item to the requisition before submitting.');
+    
+    document.getElementById('summary-total-cost').textContent = `$${totalCost.toFixed(2)}`;
+    
+    // Show modal only if there are valid items
+    if (hasValidItems) {
+      document.getElementById('summaryModal').style.display = 'block';
+    } else {
+      alert('Please add at least one valid item to the requisition before submitting.');
+    }
   }
 }
 
+// Function to validate requisition form
 function validateRequisitionForm() {
   // Check title
   const titleInput = document.querySelector('input[name="title"]');
@@ -655,6 +484,14 @@ function validateRequisitionForm() {
     return false;
   }
   
+  // Check requisition type
+  const typeSelect = document.querySelector('select[name="type"]');
+  if (!typeSelect || !typeSelect.value) {
+    alert('Please select a requisition type.');
+    typeSelect.focus();
+    return false;
+  }
+  
   // Check if at least one item is selected with quantity > 0
   let hasValidItems = false;
   document.querySelectorAll('.item-box').forEach(box => {
@@ -675,3 +512,229 @@ function validateRequisitionForm() {
   
   return true;
 }
+
+// Function to attach event listeners to an item box
+function attachItemBoxEventListeners(itemBox) {
+  // Apply filters button
+  const applyFiltersBtn = itemBox.querySelector('.apply-filters-btn');
+  if (applyFiltersBtn) {
+    applyFiltersBtn.addEventListener('click', function() {
+      loadItemsWithFilters(itemBox);
+    });
+  }
+  
+  // Filter items button (search within results)
+  const filterItemsBtn = itemBox.querySelector('.filter-items-btn');
+  if (filterItemsBtn) {
+    filterItemsBtn.addEventListener('click', function() {
+      filterItemsTable(itemBox);
+    });
+  }
+  
+  // Add another item box from table view
+  const addAnotherItemBtn = itemBox.querySelector('.add-another-item-btn');
+  if (addAnotherItemBtn) {
+    addAnotherItemBtn.addEventListener('click', function() {
+      addNewItemBoxFromSupplier(itemBox);
+    });
+  }
+  
+  // Add another item from selected item view
+  const addAnotherFromSupplierBtn = itemBox.querySelector('.add-another-from-supplier-btn');
+  if (addAnotherFromSupplierBtn) {
+    addAnotherFromSupplierBtn.addEventListener('click', function() {
+      addNewItemBoxFromSupplier(itemBox);
+    });
+  }
+  
+  // Change item button
+  const changeItemBtn = itemBox.querySelector('.change-item-btn');
+  if (changeItemBtn) {
+    changeItemBtn.addEventListener('click', function() {
+      showItemTable(itemBox);
+    });
+  }
+  
+  // Global search input with debouncing
+  const globalSearch = itemBox.querySelector('.global-items-search');
+  if (globalSearch) {
+    globalSearch.addEventListener('input', function(e) {
+      clearTimeout(window.searchTimeout);
+      window.searchTimeout = setTimeout(() => {
+        loadItemsWithFilters(itemBox);
+      }, 300);
+    });
+    
+    globalSearch.addEventListener('keypress', function(e) {
+      if (e.key === 'Enter') {
+        loadItemsWithFilters(itemBox);
+      }
+    });
+  }
+  
+  // Search within results input
+  const itemsSearchInput = itemBox.querySelector('.items-search-input');
+  if (itemsSearchInput) {
+    itemsSearchInput.addEventListener('input', function() {
+      filterItemsTable(itemBox);
+    });
+    
+    itemsSearchInput.addEventListener('keypress', function(e) {
+      if (e.key === 'Enter') {
+        filterItemsTable(itemBox);
+      }
+    });
+  }
+  
+  // Filter select changes
+  const supplierFilter = itemBox.querySelector('.supplier-filter-select');
+  const categoryFilter = itemBox.querySelector('.category-filter-select');
+  
+  if (supplierFilter) {
+    supplierFilter.addEventListener('change', function() {
+      loadItemsWithFilters(itemBox);
+    });
+  }
+  
+  if (categoryFilter) {
+    categoryFilter.addEventListener('change', function() {
+      loadItemsWithFilters(itemBox);
+    });
+  }
+}
+
+// Main initialization
+document.addEventListener('DOMContentLoaded', function() {
+  // Set current date
+  const now = new Date();
+  const formattedDate = now.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+  const dateField = document.getElementById('date-requested');
+  if (dateField) dateField.value = formattedDate;
+  
+  // Calculate total costs when quantity changes
+  document.addEventListener('input', function(e) {
+    if (e.target.classList.contains('quantity-input')) {
+      calculateItemTotal(e.target);
+      calculateGrandTotal();
+    }
+  });
+  
+  // Handle item selection from table
+  document.addEventListener('click', function(e) {
+    if (e.target.classList.contains('select-item-btn')) {
+      const itemBox = e.target.closest('.item-box');
+      const row = e.target.closest('tr');
+      
+      if (row) {
+        selectItem(itemBox, {
+          item_id: row.dataset.itemId,
+          name: row.dataset.itemName,
+          category: row.dataset.category,
+          unit: row.dataset.unit,
+          unit_cost: row.dataset.unitCost,
+          supplier_id: row.dataset.supplierId,
+          supplier_name: row.dataset.supplierName
+        });
+      }
+    }
+  });
+  
+  // Add new item box button
+  const addItemBtn = document.getElementById('addItem');
+  if (addItemBtn) {
+    addItemBtn.addEventListener('click', function() {
+      addNewItemBox();
+    });
+  }
+  
+  // Remove item event listeners for initial boxes
+  document.querySelectorAll('.remove-item').forEach(button => {
+    button.addEventListener('click', function(e) {
+      e.preventDefault();
+      const itemsContainer = document.getElementById('reqItems');
+      if (itemsContainer.querySelectorAll('.item-box').length > 1) {
+        this.closest('.item-box').remove();
+        calculateGrandTotal();
+      } else {
+        alert('You need at least one item in the requisition.');
+      }
+    });
+  });
+  
+  // Form submission
+  const requisitionForm = document.getElementById('requisitionForm');
+  if (requisitionForm) {
+    requisitionForm.addEventListener('submit', function(e) {
+      e.preventDefault();
+      
+      if (!validateRequisitionForm()) {
+        return;
+      }
+      
+      showSummaryModal();
+    });
+  }
+  
+  // Modal functionality
+  const modal = document.getElementById('summaryModal');
+  const closeBtn = modal?.querySelector('.close');
+  const editBtn = document.getElementById('editRequisition');
+  const confirmBtn = document.getElementById('confirmSubmit');
+  
+  if (closeBtn) {
+    closeBtn.addEventListener('click', function() {
+      modal.style.display = 'none';
+    });
+  }
+  
+  if (editBtn) {
+    editBtn.addEventListener('click', function() {
+      modal.style.display = 'none';
+    });
+  }
+  
+  if (confirmBtn) {
+    confirmBtn.addEventListener('click', function handleConfirmClick() {
+      if (confirmBtn.dataset.submitted === '1') return;
+      confirmBtn.dataset.submitted = '1';
+      
+      confirmBtn.textContent = 'Submitting...';
+      confirmBtn.disabled = true;
+      
+      const form = document.getElementById('requisitionForm');
+      if (form) {
+        let hiddenFlag = form.querySelector('input[name="client_submit_flag"]');
+        if (!hiddenFlag) {
+          hiddenFlag = document.createElement('input');
+          hiddenFlag.type = 'hidden';
+          hiddenFlag.name = 'client_submit_flag';
+          hiddenFlag.value = '1';
+          form.appendChild(hiddenFlag);
+        }
+        
+        form.submit();
+      } else {
+        confirmBtn.disabled = false;
+        confirmBtn.dataset.submitted = '0';
+        confirmBtn.textContent = 'Confirm Submission';
+        alert('Form not found; cannot submit.');
+      }
+    });
+  }
+  
+  // Initialize existing item boxes
+  document.querySelectorAll('.item-box').forEach(box => {
+    // Populate category filter
+    populateCategoryFilter(box);
+    
+    // Attach event listeners
+    attachItemBoxEventListeners(box);
+    
+    // Load initial items
+    loadItemsWithFilters(box);
+  });
+});

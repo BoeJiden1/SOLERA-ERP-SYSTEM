@@ -456,36 +456,51 @@ def superadmin_dashboard(request):
             inspection = get_object_or_404(ReceivingInspection, inspection_id=inspection_id)
             
             if action == "approve_receiving":
-                # Update inventory and PO status
+                # Update inspection status
                 inspection.status = 'approved'
                 inspection.save()
                 
                 # Update inventory for each accepted item
                 for inspection_item in inspection.items.all():
                     if inspection_item.accepted_quantity > 0:
-                        # Get or create inventory record
-                        inventory, created = Inventory.objects.get_or_create(
-                            item=inspection_item.po_item.item,
-                            branch=inspection.purchase_order.branch,
-                            defaults={
-                                'quantity': inspection_item.accepted_quantity,
-                                'stock_on_hand': inspection_item.accepted_quantity
-                            }
-                        )
-                        if not created:
-                            # Update existing inventory
-                            inventory.quantity += inspection_item.accepted_quantity
-                            inventory.stock_on_hand += inspection_item.accepted_quantity
-                            inventory.save()
+                        try:
+                            # Get or create inventory record
+                            inventory, created = Inventory.objects.get_or_create(
+                                item=inspection_item.po_item.item,
+                                branch=inspection.purchase_order.branch,
+                                defaults={
+                                    'quantity': inspection_item.accepted_quantity,
+                                    'stock_on_hand': inspection_item.accepted_quantity
+                                }
+                            )
+                            if not created:
+                                # Update existing inventory
+                                inventory.quantity += inspection_item.accepted_quantity
+                                inventory.stock_on_hand += inspection_item.accepted_quantity
+                                inventory.save()
+                                print(f"DEBUG: Updated inventory for {inventory.item.name} - added {inspection_item.accepted_quantity}, new total: {inventory.stock_on_hand}")
+                            
+                            # Log the inventory update
+                            Activity.objects.create(
+                                actor_employee=employee,
+                                verb="Received",
+                                description=f"Received {inspection_item.accepted_quantity} of {inspection_item.po_item.item.name} into inventory"
+                            )
+                            
+                        except Exception as e:
+                            print(f"ERROR: Failed to update inventory for inspection item {inspection_item.id}: {e}")
+                            messages.warning(request, f"Failed to update inventory for one item: {e}")
                 
                 # Update PO status based on receipt
                 po = inspection.purchase_order
+                
+                # Calculate totals
                 total_accepted = sum(item.accepted_quantity for item in inspection.items.all())
                 total_ordered = sum(item.ordered_quantity for item in inspection.items.all())
                 
                 if total_accepted == total_ordered:
                     po.status = 'fully_received'
-                    # CHANGED: purchase order can have multiple requisitions — update each linked requisition
+                    # Update all linked requisitions
                     if po.requisitions.exists():
                         for req in po.requisitions.all():
                             req.status = 'Fulfilled'
@@ -497,7 +512,7 @@ def superadmin_dashboard(request):
                 
                 po.save()
                 
-                messages.success(request, f"Receiving inspection approved! Inventory updated.")
+                messages.success(request, f"Receiving inspection approved! Inventory updated for {total_accepted} items.")
                 
             elif action == "reject_receiving":
                 inspection.status = 'rejected'
@@ -805,6 +820,7 @@ def staff_dashboard(request):
                     'item__unit': si.item.unit,
                     'item__unit_cost': str(si.unit_cost or si.item.unit_cost or 0),
                     'item__category__name': si.item.category.name if si.item.category else '',
+                    'supplier__name': si.supplier.name if si.supplier else 'Unknown Supplier',
                     'stock_on_hand': stock_on_hand,
                     'stock_display': stock_status,
                     'has_inventory': stock_on_hand > 0

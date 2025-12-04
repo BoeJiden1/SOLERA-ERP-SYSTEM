@@ -815,80 +815,101 @@ function submitReceivingForm() {
     .then(data => {
         console.log('Server response:', data);
         if (data.success) {
-            if (data.return_slip_generated) {
-                alert(`✅ Receiving report submitted successfully!\n\nReturn slip ${data.return_slip_number} has been generated.\nAccepted: ${data.total_accepted || totalAccepted} items\nReturned: ${data.total_returned || totalReturned} items`);
-            } else {
-                alert(`✅ Receiving report submitted successfully!\nAccepted: ${data.total_accepted || totalAccepted} items`);
-            }
+            // Show success message
+            alert(data.return_slip_generated 
+                ? `✅ Receiving report submitted! Return slip ${data.return_slip_number} generated.`
+                : '✅ Receiving report submitted successfully!');
             
-            // Close the modal
+            // Close modal
             closeReceivingForm();
             
-            // Check if we're on the receiving inspection page
-            const currentPage = document.querySelector('.page.active');
-            const isOnReceivingPage = currentPage && currentPage.id === 'receiving-inspection';
+            // RELOAD THE ENTIRE PAGE - SIMPLE & EFFECTIVE
+            window.location.reload();
+
             
-            if (isOnReceivingPage) {
-                // Show loading indicator
-                const receivingSection = document.getElementById('receiving-inspection');
-                receivingSection.innerHTML = `
-                    <div class="loading-indicator" style="text-align: center; padding: 40px;">
-                        <i class="fas fa-spinner fa-spin fa-2x" style="color: #3498db;"></i>
-                        <p style="margin-top: 20px;">Updating receiving inspection data...</p>
-                    </div>
-                `;
-                
-                // Refresh just the receiving inspection section
+            // Try client-side navigation first
+            const receivingTab = document.querySelector('[data-page="receiving-inspection"]');
+            if (receivingTab) {
+                receivingTab.click();
+                // Attempt to reload the receiving-inspection content via AJAX helper
                 setTimeout(() => {
-                    const receivingTab = document.querySelector('[data-page="receiving-inspection"]');
-                    if (receivingTab) {
-                        receivingTab.click();
+                    if (typeof loadReceivingInspection === 'function') {
+                        loadReceivingInspection();
                     } else {
                         window.location.reload();
                     }
-                }, 2000);
+                }, 500);
             } else {
-                // If not on receiving page, navigate to it
-                setTimeout(() => {
-                    const receivingTab = document.querySelector('[data-page="receiving-inspection"]');
-                    if (receivingTab) {
-                        receivingTab.click();
-                    } else {
-                        window.location.reload();
-                    }
-                }, 1500);
+                // Fallback: reload the page which will naturally show the updated data
+                window.location.reload();
             }
+            
+            return;
         } else {
-            // Re-enable button on error
-            if (submitBtn) {
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Receiving Report';
-            }
-            throw new Error(data.error || 'Unknown error occurred');
+             // Re-enable button on error
+             if (submitBtn) {
+                 submitBtn.disabled = false;
+                 submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Receiving Report';
+             }
+             throw new Error(data.error || 'Unknown error occurred');
+         }
+     })
+     .catch(error => {
+         // Re-enable button on error
+         if (submitBtn) {
+             submitBtn.disabled = false;
+             submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Receiving Report';
+         }
+         
+         // Handle specific error cases
+         if (error.message.includes('duplicate key') || error.message.includes('return_slip_number')) {
+             alert('❌ Error: A return slip with this number already exists. Please try submitting again.');
+         } else if (error.message.includes('value too long')) {
+             alert('❌ Error: Some data is too long for the database. Please contact support.');
+         } else if (error.message.includes('Purchase order not found')) {
+             alert('❌ Error: Purchase order not found.');
+         } else if (error.message.includes('already exists')) {
+             alert('❌ Error: ' + error.message);
+         } else {
+             alert('❌ Error submitting receiving report: ' + error.message);
+         }
+     });
+     
+     return false;
+ }
+ 
+// NEW helper: Try to reload receiving inspection section via AJAX and show stored message
+function loadReceivingInspection() {
+    const section = document.getElementById('receiving-inspection');
+    const url = '/dashboard/inventory/receiving-inspection/'; // adjust if your route differs
+    if (!section) {
+        window.location.reload();
+        return;
+    }
+
+    fetch(url, {
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+    .then(resp => {
+        if (!resp.ok) throw new Error('Failed to load receiving inspection');
+        return resp.text();
+    })
+    .then(html => {
+        section.innerHTML = html;
+        const msg = sessionStorage.getItem('receiving_success_message');
+        if (msg) {
+            const alertDiv = document.createElement('div');
+            alertDiv.className = 'alert alert-success';
+            alertDiv.textContent = msg;
+            section.prepend(alertDiv);
+            sessionStorage.removeItem('receiving_success_message');
         }
     })
-    .catch(error => {
-        // Re-enable button on error
-        if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Receiving Report';
-        }
-        
-        // Handle specific error cases
-        if (error.message.includes('duplicate key') || error.message.includes('return_slip_number')) {
-            alert('❌ Error: A return slip with this number already exists. Please try submitting again.');
-        } else if (error.message.includes('value too long')) {
-            alert('❌ Error: Some data is too long for the database. Please contact support.');
-        } else if (error.message.includes('Purchase order not found')) {
-            alert('❌ Error: Purchase order not found.');
-        } else if (error.message.includes('already exists')) {
-            alert('❌ Error: ' + error.message);
-        } else {
-            alert('❌ Error submitting receiving report: ' + error.message);
-        }
+    .catch(err => {
+        console.warn('AJAX reload failed, falling back to full reload', err);
+        window.location.reload();
     });
-    
-    return false;
 }
 
 // Replace the existing form submit handler in DOMContentLoaded

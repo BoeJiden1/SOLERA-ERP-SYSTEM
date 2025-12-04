@@ -390,11 +390,14 @@ class POLog(models.Model):
         ('Ordered', 'Ordered'),
         ('Completed', 'Completed'),
         ('Cancelled', 'Cancelled'),
+        ('Return Slip Created', 'Return Slip Created'),
+        ('Delivered', 'Delivered'),
+        ('Receiving Inspection', 'Receiving Inspection'),
     ]
 
     log_id = models.AutoField(primary_key=True)
     purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.CASCADE, related_name='logs')
-    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    action = models.CharField(max_length=50, choices=ACTION_CHOICES)
     action_by = models.ForeignKey(Employee, on_delete=models.SET_NULL, null=True, related_name='po_logs')
     description = models.TextField(blank=True, null=True)
     changes = models.JSONField(default=dict, blank=True)  # Store what was changed

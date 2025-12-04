@@ -220,40 +220,6 @@
         background: #f9fafb;
     }
     
-    .supplier-dropdown {
-        position: relative;
-    }
-    
-    .supplier-search-results {
-        position: absolute;
-        top: 100%;
-        left: 0;
-        right: 0;
-        background: white;
-        border: 1px solid #ddd;
-        border-radius: 4px;
-        max-height: 200px;
-        overflow-y: auto;
-        z-index: 1000;
-        box-shadow: 0 2px 5px rgba(0,0,0,0.1);
-    }
-    
-    .supplier-table {
-        width: 100%;
-        border-collapse: collapse;
-    }
-    
-    .supplier-table th,
-    .supplier-table td {
-        padding: 8px;
-        border-bottom: 1px solid #eee;
-    }
-    
-    .supplier-row:hover {
-        background-color: #f0f8ff;
-        cursor: pointer;
-    }
-    
     .items-table-container {
         margin-top: 10px;
     }
@@ -300,6 +266,51 @@
         border-radius: 6px;
         text-align: right;
         font-size: 16px;
+    }
+    
+    /* Filter styles */
+    .search-box {
+        position: relative;
+    }
+    
+    .global-items-search {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        font-size: 14px;
+    }
+    
+    .supplier-filter-select,
+    .category-filter-select {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        font-size: 14px;
+        background-color: white;
+    }
+    
+    .apply-filters-btn {
+        width: 100%;
+        padding: 8px 12px;
+        border: none;
+        border-radius: 4px;
+        background-color: #007bff;
+        color: white;
+        font-size: 14px;
+        cursor: pointer;
+    }
+    
+    .apply-filters-btn:hover {
+        background-color: #0056b3;
+    }
+    
+    .items-loading {
+        padding: 20px;
+        text-align: center;
+        color: #666;
+        display: none;
     }
 
     /* Modal Styles */
@@ -598,72 +609,79 @@
             <h3 class="section-title">Requested Items</h3>
             <div id="reqItems" class="items-container">
               <div class="item-box">
-                <div class="form-grid four-cols">
+                <!-- Item Search and Filter Section -->
+                <div class="form-grid four-cols" style="margin-bottom: 15px;">
                   <div class="form-group">
-                    <label>Supplier <span class="required">*</span></label>
-                    <div class="supplier-dropdown">
-                      <input type="text" placeholder="Search supplier..." class="supplier-search" autocomplete="off" />
-                      <input type="hidden" name="supplier_id[]" class="supplier-id-hidden" required />
-                      <div class="supplier-search-results" style="display:none;">
-                        <table class="supplier-table">
-                          <thead>
-                            <tr><th style="text-align:left">Supplier</th><th style="text-align:left">Contact</th><th style="text-align:left">Email</th></tr>
-                          </thead>
-                          <tbody>
-                            {% for supplier in suppliers %}
-                            <tr class="supplier-row"
-                                data-id="{{ supplier.supplier_id }}"
-                                data-name="{{ supplier.name|escapejs }}"
-                                data-contact="{{ supplier.contact_person|default:''|escapejs }}"
-                                data-email="{{ supplier.email|default:''|escapejs }}">
-                              <td>{{ supplier.name }}</td>
-                              <td>{{ supplier.contact_person }}</td>
-                              <td>{{ supplier.email }}</td>
-                            </tr>
-                            {% endfor %}
-                          </tbody>
-                        </table>
-                        <div class="supplier-no-results" style="display:none;padding:10px;color:#666;">No suppliers found.</div>
-                      </div>
+                    <label>Search Items</label>
+                    <div class="search-box">
+                      <input type="text" placeholder="Search by name, category, or unit..." 
+                             class="global-items-search" autocomplete="off" style="width: 100%;" />
                     </div>
                   </div>
+                  
+                  <div class="form-group">
+                    <label>Filter by Supplier</label>
+                    <select class="supplier-filter-select">
+                      <option value="">All Suppliers</option>
+                      {% for supplier in suppliers %}
+                      <option value="{{ supplier.supplier_id }}">{{ supplier.name }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  
+                  <div class="form-group">
+                    <label>Filter by Category</label>
+                    <select class="category-filter-select">
+                      <option value="">All Categories</option>
+                      {% for category in categories %}
+                      <option value="{{ category }}">{{ category }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  
+                  <div class="form-group">
+                    <label>&nbsp;</label>
+                    <button type="button" class="btn primary apply-filters-btn" style="width: 100%;">
+                      Apply Filters
+                    </button>
+                  </div>
+                </div>
 
-                  <!-- Item Selection Area -->
-                  <div class="form-group" style="grid-column: span 3;">
-                    <label>Available Items</label>
-                    <div class="items-table-container" style="display: none;">
-                      <div class="items-search" style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
-                        <div style="display: flex; align-items: center;">
-                          <input type="text" placeholder="Search items..." class="items-search-input" style="width: 200px; padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
-                          <button type="button" class="btn small filter-items-btn" style="margin-left: 8px;">Search</button>
-                        </div>
-                        <button type="button" class="btn primary add-another-item-btn" style="display: none;">
-                          + Add Another Item
-                        </button>
+                <!-- Items Table -->
+                <div class="form-group">
+                  <div class="items-table-container">
+                    <div class="items-search" style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+                      <div style="display: flex; align-items: center;">
+                        
                       </div>
-                      <div class="items-table-wrapper" style="max-height: 200px; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px;">
-                        <table class="items-table" style="width: 100%; border-collapse: collapse;">
-                          <thead style="background: #f7f9fb; position: sticky; top: 0;">
-                            <tr>
-                              <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Item Name</th>
-                              <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Category</th>
-                              <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Unit</th>
-                              <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Unit Cost</th>
-                              <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Stock On Hand</th> <!-- NEW -->
-                              <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">Action</th>
-                            </tr>
-                          </thead>
-                          <tbody class="items-table-body">
-                            <!-- Items will be populated here -->
-                          </tbody>
-                        </table>
-                        <div class="items-no-results" style="padding: 20px; text-align: center; color: #666; display: none;">
-                          No items available for this supplier.
-                        </div>
-                      </div>
+                      <button type="button" class="btn primary add-another-item-btn">
+                        + Add Another Item Box
+                      </button>
                     </div>
-                    <div class="items-not-selected" style="padding: 10px; text-align: center; color: #666;">
-                      Please select a supplier first to view available items.
+                    
+                    <div class="items-table-wrapper" style="max-height: 300px; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px;">
+                      <table class="items-table" style="width: 100%; border-collapse: collapse;">
+                        <thead style="background: #f7f9fb; position: sticky; top: 0;">
+                          <tr>
+                            <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Item Name</th>
+                            <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Category</th>
+                            <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Supplier</th>
+                            <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Unit</th>
+                            <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Unit Cost</th>
+                            <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Stock</th>
+                            <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody class="items-table-body">
+                          <!-- Items will be populated here -->
+                        </tbody>
+                      </table>
+                      <div class="items-no-results" style="padding: 20px; text-align: center; color: #666; display: none;">
+                        No items found. Try adjusting your search filters.
+                      </div>
+                      <div class="items-loading" style="padding: 20px; text-align: center; color: #666; display: none;">
+                        <i class="fas fa-spinner fa-spin"></i> Loading items...
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -673,10 +691,17 @@
                   <div class="selected-item-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                     <h4 style="margin: 0;">Selected Item Details</h4>
                     <div>
-                      <button type="button" class="btn small change-item-btn" style="margin-right: 8px;">Change Item</button>
-                      <button type="button" class="btn primary add-another-from-supplier-btn">+ Add Another Item</button>
+                      <button type="button" class="btn small change-item-btn" style="margin-right: 8px;">
+                        Change Item
+                      </button>
+                      <button type="button" class="btn primary add-another-from-supplier-btn">
+                        + Add Another Item
+                      </button>
                     </div>
                   </div>
+                  
+                  <!-- Hidden field for supplier -->
+                  <input type="hidden" name="supplier_id[]" class="supplier-id-hidden" required />
                   
                   <div class="form-grid four-cols">
                     <div class="form-group">
@@ -692,18 +717,24 @@
                     </div>
 
                     <div class="form-group">
+                      <label>Supplier</label>
+                      <input type="text" class="supplier-input readonly" readonly>
+                      <input type="hidden" name="supplier_name[]" class="supplier-name-hidden">
+                    </div>
+
+                    <div class="form-group">
                       <label>Quantity <span class="required">*</span></label>
                       <input type="number" name="quantity[]" min="1" value="1" class="quantity-input" required>
                     </div>
+                  </div>
 
+                  <div class="form-grid three-cols">
                     <div class="form-group">
                       <label>Unit of Measurement</label>
                       <input type="text" class="unit-input readonly" readonly>
                       <input type="hidden" name="unit[]" class="unit-hidden">
                     </div>
-                  </div>
 
-                  <div class="form-grid three-cols">
                     <div class="form-group">
                       <label>Estimated Unit Cost ($)</label>
                       <input type="number" name="unit_cost[]" value="0" step="0.01" class="unit-cost-input readonly" readonly>
@@ -712,11 +743,6 @@
                     <div class="form-group">
                       <label>Total Cost ($)</label>
                       <input type="text" name="total_cost[]" class="readonly total-cost" readonly value="0.00">
-                    </div>
-
-                    <div class="form-group">
-                      <label>&nbsp;</label>
-                      <!-- Buttons moved to header -->
                     </div>
                   </div>
 
@@ -1132,7 +1158,6 @@
       });
     });
 
-    // Document tracking functions
     function showPage(pageName) {
       document.querySelectorAll('.page').forEach(function(p){ p.classList.remove('active'); });
       document.getElementById(pageName).classList.add('active');
@@ -1146,18 +1171,15 @@
     }
 
     function viewDocument(documentId) {
-      // Load document details via AJAX or redirect to view page
       window.open("{% url 'document_view' 0 %}".replace('0', documentId), '_blank');
     }
 
     function loadDocumentTracking() {
-      // This function can be used to refresh the document table via AJAX
       console.log('Loading document tracking data...');
     }
 
     // Handle document upload form submission
     document.getElementById('documentUploadForm')?.addEventListener('submit', function(e) {
-      // Basic validation can be added here
       const fileInput = document.getElementById('file');
       if (fileInput.files.length === 0) {
         e.preventDefault();
@@ -1165,7 +1187,6 @@
         return;
       }
       
-      // Show loading state
       const submitBtn = this.querySelector('button[type="submit"]');
       submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Uploading...';
       submitBtn.disabled = true;
@@ -1174,9 +1195,7 @@
     // Admin functions
     function approveDocument(documentId) {
       if (confirm('Are you sure you want to approve this document?')) {
-        // Implement approval logic
         console.log('Approving document:', documentId);
-        // You would typically make an AJAX call here
         alert('Document approved successfully!');
         location.reload();
       }
@@ -1184,9 +1203,7 @@
 
     function rejectDocument(documentId) {
       if (confirm('Are you sure you want to reject this document?')) {
-        // Implement rejection logic
         console.log('Rejecting document:', documentId);
-        // You would typically make an AJAX call here
         alert('Document rejected successfully!');
         location.reload();
       }
@@ -1194,7 +1211,6 @@
 
     // Initialize date field for document upload
     document.addEventListener('DOMContentLoaded', function() {
-      // Set today's date in the date requested field for requisitions
       var today = new Date();
       var dateStr = today.getFullYear() + '-' + 
                     String(today.getMonth() + 1).padStart(2, '0') + '-' + 
@@ -1202,72 +1218,33 @@
       var dateField = document.getElementById('date-requested');
       if(dateField) dateField.value = dateStr + ' ' + today.toLocaleTimeString();
       
-      // Set today's date as default for document upload
       var docDateField = document.getElementById('doc_date');
       if(docDateField) docDateField.value = dateStr;
     });
 
-    // Modal functionality
+    // Modal functionality - keep only basic modal handling
     const modal = document.getElementById('summaryModal');
     const closeBtn = document.querySelector('.close');
     const editBtn = document.getElementById('editRequisition');
     const confirmBtn = document.getElementById('confirmSubmit');
 
-    // Close modal when clicking X
     closeBtn?.addEventListener('click', function() {
       modal.style.display = 'none';
     });
 
-    // Close modal when clicking outside
     window.addEventListener('click', function(event) {
       if (event.target === modal) {
         modal.style.display = 'none';
       }
     });
 
-    // Edit requisition button
     editBtn?.addEventListener('click', function() {
       modal.style.display = 'none';
     });
 
-    // Confirm submission button
     confirmBtn?.addEventListener('click', function() {
       document.getElementById('requisitionForm').submit();
     });
-
-    // Requisition form submission
-    document.getElementById('requisitionForm')?.addEventListener('submit', function(e) {
-      e.preventDefault();
-      
-      // Gather form data for summary
-      const formData = new FormData(this);
-      
-      // Populate summary modal
-      document.getElementById('summary-requester').textContent = formData.get('requester_name');
-      document.getElementById('summary-priority').textContent = formData.get('priority_level');
-      document.getElementById('summary-title').textContent = formData.get('remarks');
-      document.getElementById('summary-date-requested').textContent = formData.get('date_requested');
-      document.getElementById('summary-date-needed').textContent = formData.get('needed_by');
-
-      document.getElementById('summary-type').textContent = formData.get('type') || '-';
-      
-      // Calculate and display total
-      let totalCost = 0;
-      const quantities = formData.getAll('quantity[]');
-      const unitCosts = formData.getAll('unit_cost[]');
-      
-      for (let i = 0; i < quantities.length; i++) {
-        const qty = parseFloat(quantities[i]) || 0;
-        const cost = parseFloat(unitCosts[i]) || 0;
-        totalCost += qty * cost;
-      }
-      
-      document.getElementById('summary-total-cost').textContent = '$' + totalCost.toFixed(2);
-      
-      // Show modal
-      modal.style.display = 'block';
-    });
   </script>
 </body>
-
 </html>
