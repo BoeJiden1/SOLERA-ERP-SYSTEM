@@ -1059,3 +1059,4 @@ function closeDeliveryModal() {
         deliveryModal.style.display = 'none';
     }
 }
+

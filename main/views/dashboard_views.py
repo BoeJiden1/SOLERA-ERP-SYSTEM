@@ -22,6 +22,12 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.http import HttpResponse
 import json
+from django.db import transaction
+
+import pandas as pd
+import numpy as np
+from datetime import timedelta
+from sklearn.linear_model import LinearRegression
 
 
 logger = logging.getLogger(__name__)
@@ -308,6 +314,37 @@ def get_employee_from_session(request):
     return employee, branch_name
 
 
+def check_stock_availability(requisition):
+    """Check if there's enough stock for a stock out requisition"""
+    if requisition.requisition_type != 'OUT':
+        return True, []  # Stock In requisitions always have "enough" stock
+    
+    insufficient_items = []
+    
+    for req_item in requisition.items.all():
+        try:
+            inventory = Inventory.objects.filter(
+                item=req_item.item,
+                branch=requisition.branch
+            ).first()
+            
+            if not inventory or inventory.stock_on_hand < req_item.quantity_requested:
+                insufficient_items.append({
+                    'item_name': req_item.item.name,
+                    'requested': req_item.quantity_requested,
+                    'available': inventory.stock_on_hand if inventory else 0
+                })
+        except Exception as e:
+            logger.error(f"Error checking stock for item {req_item.item.name}: {e}")
+            insufficient_items.append({
+                'item_name': req_item.item.name,
+                'requested': req_item.quantity_requested,
+                'available': 0,
+                'error': str(e)
+            })
+    
+    return len(insufficient_items) == 0, insufficient_items
+
 def build_pending_approvals():
     """
     Build a dictionary of pending items/overrides/requisitions/purchase_orders
@@ -326,11 +363,36 @@ def build_pending_approvals():
     pending_overrides = StockOverrideRequest.objects.filter(status='Pending') \
         .select_related('inventory', 'inventory__branch', 'inventory__item', 'requested_by')
 
-    pending_requisition = (
-        Requisition.objects.filter(status="Pending", is_deleted=False)
+    # SEPARATE REQUISITIONS BY TYPE
+    pending_requisition_stock_in = (
+        Requisition.objects.filter(
+            status="Pending", 
+            is_deleted=False,
+            requisition_type='IN'  # Stock In requisitions
+        )
         .select_related("requested_by", "branch", "approved_by", "deleted_by")
         .prefetch_related("items__item", "items__supplier")
     )
+
+    pending_requisition_stock_out_raw = (
+        Requisition.objects.filter(
+            status="Pending_Superadmin_Approval",  # Stock Out that need superadmin approval
+            is_deleted=False,
+            requisition_type='OUT'  # Stock Out requisitions
+        )
+        .select_related("requested_by", "branch", "approved_by", "deleted_by")
+        .prefetch_related("items__item", "items__supplier")
+    )
+    
+    # Check stock availability for each stock out requisition
+    stock_out_with_availability = []
+    for req in pending_requisition_stock_out_raw:
+        has_enough_stock, insufficient_items = check_stock_availability(req)
+        stock_out_with_availability.append({
+            'requisition': req,
+            'has_enough_stock': has_enough_stock,
+            'insufficient_items': insufficient_items
+        })
 
     pending_purchase_orders = PurchaseOrder.objects.filter(status='Pending') \
         .select_related('supplier', 'branch', 'created_by') \
@@ -349,7 +411,8 @@ def build_pending_approvals():
     return {
         "items": pending_items,
         "overrides": pending_overrides,
-        "requisitions": pending_requisition,
+        "requisitions_stock_in": pending_requisition_stock_in,
+        "requisitions_stock_out": stock_out_with_availability,  # Updated with availability info
         "purchase_orders": pending_purchase_orders,
         "receiving_approvals": pending_receiving_approvals,
         "return_slip_approvals": pending_return_slip_approvals,
@@ -371,22 +434,157 @@ def superadmin_dashboard(request):
         action = request.POST.get("action")
         
         # -------------------
-        # REQUISITION APPROVAL
+        # REQUISITION APPROVAL - COMPLETELY UPDATED FOR STOCK OUT
         # -------------------
         requisition_id = request.POST.get("requisition_id")
         if requisition_id:
-            requisition = get_object_or_404(Requisition, requisition_id=requisition_id)
+            try:
+                with transaction.atomic():  # Use transaction to ensure data consistency
+                    requisition = get_object_or_404(Requisition, requisition_id=requisition_id)
 
-            if action == "approve":
-                requisition.status = "Approved"
-            elif action == "reject":
-                requisition.status = "Rejected"
+                    # Determine if this is a stock out requisition
+                    is_stock_out = requisition.requisition_type == 'OUT'
+                    
+                    if action == "approve":
+                        if is_stock_out:
+                            # For stock out requisitions, approve them fully
+                            requisition.status = "Approved"
+                            
+                            # Track successful deductions
+                            deductions_made = []
+                            insufficient_stock_items = []
+                            
+                            # Deduct from inventory when approving stock out
+                            for req_item in requisition.items.all():
+                                try:
+                                    # Get the inventory for this item in the requisition's branch
+                                    inventory = Inventory.objects.filter(
+                                        item=req_item.item,
+                                        branch=requisition.branch
+                                    ).first()
+                                    
+                                    if inventory:
+                                        # Check if enough stock exists
+                                        if inventory.stock_on_hand >= req_item.quantity_requested:
+                                            # Save old quantity for logging
+                                            old_stock = inventory.stock_on_hand
+                                            
+                                            # Deduct the requested quantity from inventory
+                                            inventory.stock_on_hand -= req_item.quantity_requested
+                                            inventory.quantity -= req_item.quantity_requested  # Also update quantity field
+                                            inventory.updated_at = timezone.now()
+                                            inventory.save()
+                                            
+                                            # Log the inventory deduction
+                                            Activity.objects.create(
+                                                actor_employee=employee,
+                                                verb="Deducted",
+                                                description=f"Stock Out: {req_item.quantity_requested} of {req_item.item.name} deducted. Old: {old_stock}, New: {inventory.stock_on_hand}"
+                                            )
+                                            
+                                            deductions_made.append(f"{req_item.item.name}: {req_item.quantity_requested} units")
+                                            
+                                        else:
+                                            insufficient_stock_items.append({
+                                                'item': req_item.item.name,
+                                                'requested': req_item.quantity_requested,
+                                                'available': inventory.stock_on_hand
+                                            })
+                                    else:
+                                        # If no inventory exists, this is an error for stock out
+                                        insufficient_stock_items.append({
+                                            'item': req_item.item.name,
+                                            'requested': req_item.quantity_requested,
+                                            'available': 0,
+                                            'message': 'No inventory record found'
+                                        })
+                                        
+                                except Exception as e:
+                                    # Log any errors but continue with other items
+                                    logger.error(f"Error deducting inventory for item {req_item.item.name}: {e}")
+                                    insufficient_stock_items.append({
+                                        'item': req_item.item.name,
+                                        'requested': req_item.quantity_requested,
+                                        'error': str(e)
+                                    })
+                            
+                            # Check if we have any insufficient stock items
+                            if insufficient_stock_items:
+                                error_messages = []
+                                for item in insufficient_stock_items:
+                                    if 'error' in item:
+                                        error_messages.append(f"{item['item']}: {item['error']}")
+                                    elif 'message' in item:
+                                        error_messages.append(f"{item['item']}: {item['message']}")
+                                    else:
+                                        error_messages.append(f"{item['item']}: Requested {item['requested']}, Available {item['available']}")
+                                
+                                # If ALL items have insufficient stock, reject the approval
+                                if len(insufficient_stock_items) == len(requisition.items.all()):
+                                    messages.error(request, f"Cannot approve Stock Out requisition: Insufficient stock for all items. {', '.join(error_messages)}")
+                                    return redirect("superadmin_dashboard")
+                                else:
+                                    # Some items deducted successfully, others failed
+                                    success_msg = f"Partially approved Stock Out requisition. Deducted: {', '.join(deductions_made)}"
+                                    warning_msg = f"Could not deduct: {', '.join(error_messages)}"
+                                    messages.warning(request, f"{success_msg}. {warning_msg}")
+                            
+                            else:
+                                # All deductions successful
+                                if deductions_made:
+                                    messages.success(request, f"Stock Out requisition approved! Inventory deducted: {', '.join(deductions_made)}")
+                                else:
+                                    messages.success(request, "Stock Out requisition approved! (No inventory adjustments needed)")
+                                        
+                        else:
+                            # For stock in requisitions, approve normally
+                            requisition.status = "Approved"
+                        
+                        requisition.approved_by = employee
+                        requisition.approved_at = timezone.now()
+                        requisition.save()
+                            
+                    elif action == "reject":
+                        requisition.status = "Rejected"
+                        requisition.approved_by = employee
+                        requisition.approved_at = timezone.now()
+                        requisition.save()
+                        
+                        if is_stock_out:
+                            # Log rejection of stock out specifically
+                            Activity.objects.create(
+                                actor_employee=employee,
+                                verb="Rejected",
+                                description=f"Super Admin {employee.first_name} {employee.last_name} rejected Stock Out requisition #{requisition_id}"
+                            )
 
-            requisition.approved_by = employee
-            requisition.approved_at = timezone.now()
-            requisition.save()
-            messages.success(request, f"Requisition #{requisition_id} {action}d successfully!")
-            return redirect("superadmin_dashboard")
+                    # Log activity for both approve and reject
+                    activity_verb = "Approved" if action == "approve" else "Rejected"
+                    Activity.objects.create(
+                        actor_employee=employee,
+                        verb=activity_verb,
+                        description=f"Super Admin {employee.first_name} {employee.last_name} {action}d requisition #{requisition_id} ({requisition.get_requisition_type_display()})"
+                    )
+                    
+                    # Show appropriate success message
+                    if action == "approve":
+                        if is_stock_out and 'deductions_made' in locals() and deductions_made:
+                            # Message already set above
+                            pass
+                        elif is_stock_out and 'insufficient_stock_items' in locals() and insufficient_stock_items:
+                            # Message already set above
+                            pass
+                        else:
+                            messages.success(request, f"Requisition #{requisition_id} ({requisition.get_requisition_type_display()}) approved successfully!")
+                    else:
+                        messages.success(request, f"Requisition #{requisition_id} ({requisition.get_requisition_type_display()}) rejected.")
+                    
+                    return redirect("superadmin_dashboard")
+                    
+            except Exception as e:
+                logger.exception(f"Error processing requisition approval: {e}")
+                messages.error(request, f"Error processing requisition: {str(e)}")
+                return redirect("superadmin_dashboard")
 
         # -------------------
         # PURCHASE ORDER APPROVAL (with PDF) - UPDATED
@@ -638,6 +836,7 @@ def superadmin_dashboard(request):
     total_branches = branches.count()
     total_reports = 0
     logs = Activity.objects.select_related("actor_employee").order_by('-created_at')[:50]
+
 
     role_counts = {
         'SuperAdmin': employees.filter(role='SuperAdmin').count(),
@@ -907,13 +1106,11 @@ def inventory_dashboard(request):
         item__status="Approved"
     ).count()
     
-    # NEW: Count POs waiting for delivery (supplier_confirmed status)
     pending_deliveries = PurchaseOrder.objects.filter(
         branch=branch,
         status='supplier_confirmed'
     ).count()
 
-    # NEW: Get data for incoming deliveries section
     incoming_pos = PurchaseOrder.objects.filter(
         branch=branch,
         status='supplier_confirmed'
@@ -924,7 +1121,6 @@ def inventory_dashboard(request):
         status='delivered_for_inspection'
     ).select_related('supplier').prefetch_related('delivery_receipts').order_by('-delivery_receipts__delivery_date')[:10]
 
-    # NEW: Get data for receiving inspection section
     receiving_inspection_pos = PurchaseOrder.objects.filter(
         branch=branch,
         status='delivered_for_inspection'
@@ -933,7 +1129,6 @@ def inventory_dashboard(request):
         'items__item'
     ).order_by('-delivery_receipts__delivery_date')
     
-    # NEW: Get POs awaiting receiving approval
     awaiting_approval_pos = PurchaseOrder.objects.filter(
         branch=branch,
         status='awaiting_receiving_approval'
@@ -941,6 +1136,119 @@ def inventory_dashboard(request):
         'receiving_inspections',
         'receiving_inspections__inspected_by'
     ).order_by('-receiving_inspections__inspected_date')
+
+    # -----------------------
+    # Stock Forecasting Logic
+    # -----------------------
+    forecast_results = []
+    
+    if branch:  # Only calculate if employee has a branch
+        # Get all inventories for this branch
+        inventories = Inventory.objects.filter(
+            branch=branch,
+            item__status="Approved"
+        ).select_related("item", "branch")
+
+        forecast_days = 30
+        today = timezone.now()
+
+        for inv in inventories:
+            item = inv.item
+            branch_obj = inv.branch
+
+            # Past 60 days usage from approved requisitions
+            start_date = today - timedelta(days=60)
+            
+            # Get requisitions for this item
+            requisitions = RequisitionItem.objects.filter(
+                requisition__branch=branch_obj,
+                requisition__created_at__gte=start_date,
+                item=item,
+                quantity_approved__isnull=False
+            ).select_related('requisition')
+
+            if requisitions.exists():
+                try:
+                    # Prepare data for forecasting
+                    data = []
+                    for r in requisitions:
+                        if r.quantity_approved and r.quantity_approved > 0:
+                            data.append({
+                                'date': r.requisition.created_at.date(),
+                                'quantity': r.quantity_approved
+                            })
+                    
+                    if data:
+                        df = pd.DataFrame(data)
+                        df = df.groupby('date').sum().reset_index()
+                        df['date_ordinal'] = df['date'].apply(lambda x: x.toordinal())
+
+                        X = df[['date_ordinal']]
+                        y = df['quantity']
+
+                        # Train linear regression model
+                        model = LinearRegression()
+                        model.fit(X, y)
+
+                        # Forecast for next 30 days
+                        future_dates = [today + timedelta(days=i) for i in range(1, forecast_days + 1)]
+                        future_ordinals = np.array([d.toordinal() for d in future_dates]).reshape(-1, 1)
+                        forecasted_usage = model.predict(future_ordinals)
+                        total_forecasted = max(0, forecasted_usage.sum())
+                        avg_daily_forecast = total_forecasted / forecast_days if forecast_days > 0 else 0
+                        
+                        # Calculate days left of stock
+                        if avg_daily_forecast > 0:
+                            days_left = inv.stock_on_hand / avg_daily_forecast
+                        else:
+                            days_left = float('inf')  # No usage forecasted
+                    else:
+                        total_forecasted = 0
+                        avg_daily_forecast = 0
+                        days_left = float('inf')
+                        
+                except Exception as e:
+                    print(f"Error in forecasting for item {item.name}: {e}")
+                    total_forecasted = 0
+                    avg_daily_forecast = 0
+                    days_left = float('inf')
+            else:
+                total_forecasted = 0
+                avg_daily_forecast = 0
+                days_left = float('inf')
+
+            # Determine status based on days left
+            if days_left < 7:
+                status = "critical"
+                status_text = "Critical"
+            elif days_left < 14:
+                status = "warning"
+                status_text = "Low"
+            elif days_left < 30:
+                status = "normal"
+                status_text = "Normal"
+            elif days_left == float('inf'):
+                status = "no-usage"
+                status_text = "No Usage"
+            else:
+                status = "good"
+                status_text = "Good"
+
+            forecast_results.append({
+                'inventory_id': inv.inventory_id,
+                'branch': branch_obj.name,
+                'item': item.name,
+                'item_description': item.description,
+                'unit': item.unit,
+                'stock_on_hand': inv.stock_on_hand,
+                'unit_cost': item.unit_cost,
+                'forecasted_30d_usage': round(total_forecasted, 1),
+                'avg_daily_usage': round(avg_daily_forecast, 2),
+                'days_left': round(days_left, 1) if days_left != float('inf') else "∞",
+                'status': status,
+                'status_text': status_text,
+                'has_forecast_data': requisitions.exists() and len(data) > 0 if 'data' in locals() else False
+            })
 
     # Handle POST for new item creation
     if request.method == "POST":
@@ -951,7 +1259,6 @@ def inventory_dashboard(request):
         description = request.POST.get("description")
         category_id = request.POST.get("category")
         supplier_ids = request.POST.getlist("suppliers")
-
 
         try:
             category = Category.objects.get(pk=category_id)
@@ -964,9 +1271,8 @@ def inventory_dashboard(request):
                 category=category,
                 status='Pending',
                 is_active=False,
-                created_by=employee,  # ADD THIS LINE
+                created_by=employee,
                 branch=branch,
-
             )
 
             Inventory.objects.create(
@@ -992,7 +1298,7 @@ def inventory_dashboard(request):
         except Exception as e:
             messages.error(request, f"Error: {str(e)}")
 
-    # GET INVENTORY DATA
+    # GET INVENTORY DATA for stock management section
     inventories = (
         Inventory.objects.filter(
             branch=branch,
@@ -1020,8 +1326,10 @@ def inventory_dashboard(request):
         "suppliers": suppliers,
         "inventories": inventories,
         "employee": employee,
+        "forecast_results": forecast_results,
+        "forecast_days": 30,  # For display in template
 
-        # Stats (now always defined)
+        # Stats
         "total_items": total_items,
         "low_stock": low_stock,
         "pending_deliveries": pending_deliveries,
@@ -1030,7 +1338,7 @@ def inventory_dashboard(request):
         "incoming_pos": incoming_pos,
         "delivered_pos": delivered_pos,
         
-        # NEW: Receiving inspection data
+        # Receiving inspection data
         "receiving_inspection_pos": receiving_inspection_pos,
         "awaiting_approval_pos": awaiting_approval_pos,
         "today": timezone.now(),

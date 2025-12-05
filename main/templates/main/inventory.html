@@ -23,6 +23,117 @@
       .dashboard-stats .stat-content { display:block; }
       .dashboard-stats .stat-label { margin:0; color:#666; font-size:13px; }
       .dashboard-stats .stat-value { font-size:20px; font-weight:700; color:#213547; }
+
+      .forecast-row:hover {
+            background-color: #f8f9fa;
+        }
+
+        .status {
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .status.critical {
+            background-color: #fee;
+            color: #d63031;
+            border: 1px solid #ffcccc;
+        }
+
+        .status.warning {
+            background-color: #fff4e6;
+            color: #e67e22;
+            border: 1px solid #ffddb3;
+        }
+
+        .status.normal {
+            background-color: #e8f6f3;
+            color: #1abc9c;
+            border: 1px solid #a3e4d7;
+        }
+
+        .status.good {
+            background-color: #e8f8f5;
+            color: #27ae60;
+            border: 1px solid #a3e4d7;
+        }
+
+        .status.no-usage {
+            background-color: #f8f9fa;
+            color: #7f8c8d;
+            border: 1px solid #e9ecef;
+        }
+
+        .badge {
+            padding: 4px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .badge-success {
+            background-color: #d4edda;
+            color: #155724;
+        }
+
+        .badge-secondary {
+            background-color: #e2e3e5;
+            color: #383d41;
+        }
+
+        .badge-info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+        }
+
+        .legend-container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin-top: 10px;
+        }
+
+        .legend-item {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 16px;
+            margin-top: 16px;
+        }
+
+        .info-item {
+            padding: 12px;
+            background: #f8f9fa;
+            border-radius: 6px;
+            border-left: 3px solid #3498db;
+        }
+
+        .info-item h6 {
+            margin: 0 0 8px 0;
+            color: #2c3e50;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .info-item p {
+            margin: 0;
+            color: #666;
+            font-size: 13px;
+        }
+
+        .text-muted {
+            color: #6c757d !important;
+        }
     </style>
 </head>
 <body>
@@ -57,6 +168,7 @@
                 <li><a href="#" data-page="add-item"><i class="fas fa-plus-square" style="width:18px;"></i> Add New Item</a></li>
                 <li><a href="#" data-page="incoming-deliveries"><i class="fas fa-truck-loading" style="width:18px;"></i> Incoming Deliveries</a></li>
                 <li><a href="#" data-page="receiving-inspection"><i class="fas fa-clipboard-check" style="width:18px;"></i> Receiving Inspection</a></li>
+                <li><a href="#" data-page="stock-forecasting"><i class="fas fa-chart-line" style="width:18px;"></i> Stock Forecasting</a></li> <!-- NEW -->
                 <li><a href="#" data-page="reports"><i class="fas fa-chart-line" style="width:18px;"></i> Reports</a></li>
             </ul>
         </nav>
@@ -574,6 +686,225 @@
                 {% endif %}
             </section>
 
+            <!-- Stock Forecasting Section -->
+            <section id="stock-forecasting" class="page">
+                <div class="page-header">
+                    <h1><i class="fas fa-chart-line"></i> Stock Forecasting</h1>
+                    <p class="lead">Predict stock levels and identify potential shortages</p>
+                </div>
+
+                <!-- Statistics Cards -->
+                <div class="dashboard-stats">
+                    <div class="card">
+                        <div class="stat-icon"><i class="fas fa-exclamation-triangle" style="color: #e74c3c;"></i></div>
+                        <div class="stat-content">
+                            <div class="stat-label">Critical Items</div>
+                            <div class="stat-value" id="criticalCount">0</div>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="stat-icon"><i class="fas fa-exclamation-circle" style="color: #f39c12;"></i></div>
+                        <div class="stat-content">
+                            <div class="stat-label">Low Items</div>
+                            <div class="stat-value" id="warningCount">0</div>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="stat-icon"><i class="fas fa-clock" style="color: #3498db;"></i></div>
+                        <div class="stat-content">
+                            <div class="stat-label">Forecast Period</div>
+                            <div class="stat-value">{{ forecast_days|default:30 }} days</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Forecasting Table Card -->
+                <div class="card">
+                    <div class="card-header">
+                        <h5>Stock Forecast - Next {{ forecast_days|default:30 }} Days</h5>
+                        <p class="muted">Based on historical usage patterns and current stock levels</p>
+                    </div>
+                    <div class="card-body">
+                        <!-- Filter and Search Controls -->
+                        <div class="form-grid three-cols" style="margin-bottom: 20px;">
+                            <div class="form-group">
+                                <select id="filterStatus" class="form-control" onchange="filterForecastTable()">
+                                    <option value="all">All Status</option>
+                                    <option value="critical">Critical</option>
+                                    <option value="warning">Low</option>
+                                    <option value="normal">Normal</option>
+                                    <option value="good">Good</option>
+                                    <option value="no-usage">No Usage</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <input type="text" id="searchForecast" class="form-control" 
+                                    placeholder="Search items..." onkeyup="filterForecastTable()">
+                            </div>
+                            <div class="form-group">
+                                <button class="btn btn-secondary" onclick="resetForecastFilters()">
+                                    <i class="fas fa-redo"></i> Reset Filters
+                                </button>
+                            </div>
+                        </div>
+
+                        {% if forecast_results %}
+                            <div class="table-responsive">
+                                <table class="inventory-table" id="forecastTable">
+                                    <thead>
+                                        <tr>
+                                            <th>Item</th>
+                                            <th>Description</th>
+                                            <th>Unit</th>
+                                            <th>Current Stock</th>
+                                            <th>Avg Daily Usage</th>
+                                            <th>Forecasted 30D Usage</th>
+                                            <th>Days Left</th>
+                                            <th>Status</th>
+                                            <th>Forecast Data</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for item in forecast_results %}
+                                        <tr class="forecast-row" data-status="{{ item.status }}">
+                                            <td><strong>{{ item.item }}</strong></td>
+                                            <td>{{ item.item_description|truncatechars:50 }}</td>
+                                            <td>{{ item.unit }}</td>
+                                            <td>{{ item.stock_on_hand }}</td>
+                                            <td>
+                                                {% if item.avg_daily_usage > 0 %}
+                                                    {{ item.avg_daily_usage }}
+                                                {% else %}
+                                                    <span class="text-muted">-</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if item.forecasted_30d_usage > 0 %}
+                                                    {{ item.forecasted_30d_usage }}
+                                                {% else %}
+                                                    <span class="text-muted">-</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if item.days_left == "∞" %}
+                                                    <span class="badge badge-info">No Usage</span>
+                                                {% else %}
+                                                    {{ item.days_left }} days
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if item.status == "critical" %}
+                                                    <span class="status critical">
+                                                        <i class="fas fa-exclamation-triangle"></i> Critical
+                                                    </span>
+                                                {% elif item.status == "warning" %}
+                                                    <span class="status warning">
+                                                        <i class="fas fa-exclamation-circle"></i> Low
+                                                    </span>
+                                                {% elif item.status == "normal" %}
+                                                    <span class="status normal">
+                                                        <i class="fas fa-check-circle"></i> Normal
+                                                    </span>
+                                                {% elif item.status == "good" %}
+                                                    <span class="status good">
+                                                        <i class="fas fa-check-circle"></i> Good
+                                                    </span>
+                                                {% elif item.status == "no-usage" %}
+                                                    <span class="status no-usage">
+                                                        <i class="fas fa-minus-circle"></i> No Usage
+                                                    </span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if item.has_forecast_data %}
+                                                    <span class="badge badge-success">
+                                                        <i class="fas fa-chart-line"></i> Available
+                                                    </span>
+                                                {% else %}
+                                                    <span class="badge badge-secondary">
+                                                        <i class="fas fa-question-circle"></i> Insufficient Data
+                                                    </span>
+                                                {% endif %}
+                                            </td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <!-- Legend -->
+                            <div class="card" style="margin-top: 20px;">
+                                <div class="card-body">
+                                    <h6>Status Legend:</h6>
+                                    <div class="legend-container">
+                                        <div class="legend-item">
+                                            <span class="status critical">Critical</span>
+                                            <small>Less than 7 days of stock</small>
+                                        </div>
+                                        <div class="legend-item">
+                                            <span class="status warning">Low</span>
+                                            <small>7-14 days of stock</small>
+                                        </div>
+                                        <div class="legend-item">
+                                            <span class="status normal">Normal</span>
+                                            <small>14-30 days of stock</small>
+                                        </div>
+                                        <div class="legend-item">
+                                            <span class="status good">Good</span>
+                                            <small>More than 30 days of stock</small>
+                                        </div>
+                                        <div class="legend-item">
+                                            <span class="status no-usage">No Usage</span>
+                                            <small>No recent usage data</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        {% else %}
+                            <div class="empty-state">
+                                <i class="fas fa-chart-line fa-3x" style="color: #bdc3c7; margin-bottom: 20px;"></i>
+                                <h3>No Forecast Data Available</h3>
+                                <p>Stock forecasting requires historical usage data from approved requisitions.</p>
+                                {% if branch %}
+                                    <p class="muted">Forecast data will appear once items have usage history in your branch ({{ branch_name }}).</p>
+                                {% else %}
+                                    <p class="muted">Please ensure you are assigned to a branch to view forecast data.</p>
+                                {% endif %}
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <!-- Additional Information -->
+                <div class="card">
+                    <div class="card-header">
+                        <h5><i class="fas fa-info-circle"></i> About Stock Forecasting</h5>
+                    </div>
+                    <div class="card-body">
+                        <p>The stock forecasting system analyzes historical usage patterns from the last 60 days of approved requisitions to predict future stock needs.</p>
+                        <div class="info-grid">
+                            <div class="info-item">
+                                <h6><i class="fas fa-calendar-alt"></i> Data Source</h6>
+                                <p>Based on approved requisitions from the past 60 days</p>
+                            </div>
+                            <div class="info-item">
+                                <h6><i class="fas fa-calculator"></i> Calculation Method</h6>
+                                <p>Linear regression analysis on daily usage patterns</p>
+                            </div>
+                            <div class="info-item">
+                                <h6><i class="fas fa-clock"></i> Forecast Period</h6>
+                                <p>Predicts stock levels for the next 30 days</p>
+                            </div>
+                            <div class="info-item">
+                                <h6><i class="fas fa-exclamation-triangle"></i> Alerts</h6>
+                                <p>Automatic alerts for items with less than 7 days of stock remaining</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            
+
             <!-- Reports -->
             <section id="reports" class="page">
                 <h1>Reports</h1>
@@ -823,9 +1154,6 @@
 
     <!-- page switching (same pattern as other dashboards) -->
     <script>
-
-        
-
       document.querySelectorAll('[data-page]').forEach(function(el){
             el.addEventListener('click', function(e){
                 e.preventDefault();
@@ -906,6 +1234,60 @@
               dateField.value = today;
           }
       });
+
+      // Stock Forecasting Functions
+function filterForecastTable() {
+    const statusFilter = document.getElementById('filterStatus').value;
+    const searchTerm = document.getElementById('searchForecast').value.toLowerCase();
+    const rows = document.querySelectorAll('#forecastTable tbody .forecast-row');
+    
+    let criticalCount = 0;
+    let warningCount = 0;
+    
+    rows.forEach(row => {
+        const status = row.getAttribute('data-status');
+        const itemText = row.textContent.toLowerCase();
+        
+        const statusMatch = statusFilter === 'all' || status === statusFilter;
+        const searchMatch = searchTerm === '' || itemText.includes(searchTerm);
+        
+        if (statusMatch && searchMatch) {
+            row.style.display = '';
+            if (status === 'critical') criticalCount++;
+            if (status === 'warning') warningCount++;
+        } else {
+            row.style.display = 'none';
+        }
+    });
+    
+    // Update counters
+    document.getElementById('criticalCount').textContent = criticalCount;
+    document.getElementById('warningCount').textContent = warningCount;
+}
+
+function resetForecastFilters() {
+    document.getElementById('filterStatus').value = 'all';
+    document.getElementById('searchForecast').value = '';
+    filterForecastTable();
+}
+
+// Initialize counters on page load
+document.addEventListener('DOMContentLoaded', function() {
+    if (document.getElementById('forecastTable')) {
+        // Count initial critical and warning items
+        let criticalCount = 0;
+        let warningCount = 0;
+        
+        document.querySelectorAll('#forecastTable .forecast-row').forEach(row => {
+            const status = row.getAttribute('data-status');
+            if (status === 'critical') criticalCount++;
+            if (status === 'warning') warningCount++;
+        });
+        
+        document.getElementById('criticalCount').textContent = criticalCount;
+        document.getElementById('warningCount').textContent = warningCount;
+    }
+});
     </script>
 </body>
 </html>

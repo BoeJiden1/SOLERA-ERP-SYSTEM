@@ -53,6 +53,8 @@ function initApprovalsFilter() {
   allSections.forEach(section => {
     if (section.getAttribute('data-section') !== 'all') {
       section.style.display = 'none';
+    } else {
+      section.style.display = 'block';
     }
   });
   
@@ -636,22 +638,90 @@ function closeReturnSlipModal() {
 }
 
 // Open requisition details modal (copy hidden details into global modal)
+// Update the viewRequisitionDetails function to handle stock warnings
 function viewRequisitionDetails(requisitionId) {
   try {
-    const card = document.querySelector(`.approval-card[data-requisition-id="${requisitionId}"]`);
-    if (!card) return;
+    // Find the card with this requisition ID - check all possible locations
+    let card = null;
+    
+    // Check in the "all" section first
+    card = document.querySelector(`.approval-section[data-section="all"] .approval-card[data-requisition-id="${requisitionId}"]`);
+    
+    // If not found, check specific sections
+    if (!card) {
+      card = document.querySelector(`.approval-section[data-section="requisitions_stock_in"] .approval-card[data-requisition-id="${requisitionId}"]`);
+    }
+    if (!card) {
+      card = document.querySelector(`.approval-section[data-section="requisitions_stock_out"] .approval-card[data-requisition-id="${requisitionId}"]`);
+    }
+    
+    if (!card) {
+      console.error(`Card not found for requisition ID: ${requisitionId}`);
+      return;
+    }
+    
     const details = card.querySelector('.details-html');
     const modal = document.getElementById('reqDetailsModal');
     const container = document.getElementById('reqModalContent');
-    if (!details || !modal || !container) return;
+    
+    if (!details || !modal || !container) {
+      console.error('Required elements not found');
+      return;
+    }
 
-    // copy content
+    // Copy content
     container.innerHTML = details.innerHTML;
+    
+    // Get requisition type for styling
+    const requisitionType = card.getAttribute('data-type') || 'stock_in';
+    
+    // Update modal styling based on requisition type
+    const modalHeader = modal.querySelector('.modal-content > div:first-child');
+    if (modalHeader) {
+      if (requisitionType === 'stock_out') {
+        modalHeader.style.background = 'linear-gradient(135deg, #dc3545 0%, #a71d2a 100%)';
+        
+        // Add warning icon for stock out
+        const title = modalHeader.querySelector('h2');
+        if (title) {
+          title.innerHTML = '<i class="fas fa-box-open"></i> Stock Out Requisition Details';
+        }
+      } else {
+        modalHeader.style.background = 'linear-gradient(135deg, #28a745 0%, #1e7e34 100%)';
+      }
+    }
+    
     modal.style.display = 'block';
+    
+    // Add event listeners to modal buttons
+    const approveButton = container.querySelector('button[name="action"][value="approve"]');
+    const rejectButton = container.querySelector('button[name="action"][value="reject"]');
+    
+    if (approveButton) {
+      approveButton.addEventListener('click', function(e) {
+        // Find if there are stock warnings in the modal
+        const stockWarnings = container.querySelectorAll('span[style*="color: #dc3545"]');
+        if (stockWarnings.length > 0) {
+          if (!confirm('WARNING: Some items show insufficient stock. Approving may not deduct all items from inventory. Continue?')) {
+            e.preventDefault();
+          }
+        }
+      });
+    }
+    
+    if (rejectButton) {
+      rejectButton.addEventListener('click', function(e) {
+        if (!confirm('Are you sure you want to reject this requisition?')) {
+          e.preventDefault();
+        }
+      });
+    }
+    
   } catch (err) {
     console.error('viewRequisitionDetails error:', err);
   }
 }
+
 function closeReqModal() {
   const modal = document.getElementById('reqDetailsModal');
   if (modal) modal.style.display = 'none';
@@ -704,4 +774,33 @@ window.onclick = function(event) {
     if (event.target === itemModal) {
         closeItemModal();
     }
+}
+
+// NEW: Function to handle the updated section filtering with stock in/out
+function handleFilterSelection(filter) {
+  const allSections = document.querySelectorAll('.approval-section');
+  
+  // Hide all sections
+  allSections.forEach(section => {
+    section.style.display = 'none';
+  });
+  
+  // Show the selected section
+  let targetSection = null;
+  
+  if (filter === 'all') {
+    targetSection = document.querySelector('[data-section="all"]');
+  } else {
+    // Handle the new stock in/out sections
+    targetSection = document.querySelector(`[data-section="${filter}"]`);
+  }
+  
+  if (targetSection) {
+    targetSection.style.display = 'block';
+    
+    // Apply branch filtering if a branch is selected
+    const branchFilter = document.getElementById('branchFilter');
+    const branchId = branchFilter ? branchFilter.value : '';
+    applyBranchFilter(targetSection, branchId);
+  }
 }

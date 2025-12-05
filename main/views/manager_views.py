@@ -24,12 +24,32 @@ def approve_requisition(request, requisition_id):
                 messages.error(request, 'You do not have permission to approve this requisition.')
                 return redirect('manager_dashboard')
             
-            requisition.status = 'Approved'
-            requisition.approved_by = manager
-            requisition.approved_at = timezone.now()
+            # Check requisition type
+            if requisition.requisition_type == 'OUT':
+                # For Stock Out requisitions, send to superadmin for approval
+                requisition.status = 'Pending_Superadmin_Approval'
+                requisition.approved_by = manager  # Manager approved it to send to superadmin
+                requisition.approved_at = timezone.now()
+                messages.success(request, f'Stock Out requisition #{requisition_id} has been forwarded to Super Admin for approval.')
+            else:
+                # For Stock In requisitions, approve directly
+                requisition.status = 'Approved'
+                requisition.approved_by = manager
+                requisition.approved_at = timezone.now()
+                messages.success(request, f'Stock In requisition #{requisition_id} has been approved successfully!')
+            
             requisition.save()
             
-            messages.success(request, f'Requisition #{requisition_id} has been approved successfully!')
+            # Log activity
+            try:
+                from ..models import Activity
+                Activity.objects.create(
+                    actor_employee=manager,
+                    verb="Approved" if requisition.requisition_type == 'IN' else "Forwarded",
+                    description=f"Manager {manager.first_name} {manager.last_name} {'approved' if requisition.requisition_type == 'IN' else 'forwarded'} requisition #{requisition_id} ({requisition.get_requisition_type_display()})"
+                )
+            except Exception as e:
+                logger.error(f"Failed to log activity for requisition approval: {e}")
             
         except Employee.DoesNotExist:
             messages.error(request, 'Manager profile not found.')
@@ -57,6 +77,17 @@ def reject_requisition(request, requisition_id):
             requisition.save()
             
             messages.success(request, f'Requisition #{requisition_id} has been rejected.')
+            
+            # Log activity
+            try:
+                from ..models import Activity
+                Activity.objects.create(
+                    actor_employee=manager,
+                    verb="Rejected",
+                    description=f"Manager {manager.first_name} {manager.last_name} rejected requisition #{requisition_id} ({requisition.get_requisition_type_display()})"
+                )
+            except Exception as e:
+                logger.error(f"Failed to log activity for requisition rejection: {e}")
             
         except Employee.DoesNotExist:
             messages.error(request, 'Manager profile not found.')
