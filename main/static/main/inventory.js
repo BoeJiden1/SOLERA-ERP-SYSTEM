@@ -1060,3 +1060,530 @@ function closeDeliveryModal() {
     }
 }
 
+// ===== CREATE REQUISITION FUNCTIONS (INVENTORY) =====
+// These functions handle the create requisition form in inventory dashboard
+// They replicate the staff requisition logic exactly
+
+let selectedItemsData = [];
+let supplierItemsData = [];
+
+// Load supplier items from JSON data
+function loadSupplierItems() {
+    const scriptTag = document.getElementById('supplier_items_json');
+    if (scriptTag) {
+        try {
+            supplierItemsData = JSON.parse(scriptTag.textContent);
+            console.log('Loaded supplier items:', supplierItemsData.length);
+        } catch (e) {
+            console.error('Error parsing supplier items:', e);
+            supplierItemsData = [];
+        }
+    }
+}
+
+// Initialize create requisition form
+function initializeCreateRequisition() {
+    loadSupplierItems();
+    
+    // Set today's date
+    const today = new Date();
+    const dateStr = today.getFullYear() + '-' + 
+                    String(today.getMonth() + 1).padStart(2, '0') + '-' + 
+                    String(today.getDate()).padStart(2, '0');
+    const dateField = document.getElementById('date-requested');
+    if (dateField) {
+        dateField.value = dateStr + ' ' + today.toLocaleTimeString();
+    }
+    
+    // Setup add item button
+    const addItemBtn = document.getElementById('addItem');
+    if (addItemBtn) {
+        addItemBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            addItemBox();
+        });
+    }
+    
+    // Setup initial item box
+    setupItemBox(0);
+}
+
+// Setup event listeners for an item box
+function setupItemBox(boxIndex) {
+    const container = document.getElementById('reqItems');
+    if (!container) return;
+    
+    const itemBoxes = container.querySelectorAll('.item-box');
+    const itemBox = itemBoxes[boxIndex];
+    if (!itemBox) return;
+    
+    // Search input
+    const searchInput = itemBox.querySelector('.global-items-search');
+    if (searchInput) {
+        searchInput.addEventListener('keyup', function() {
+            filterItems(boxIndex);
+        });
+    }
+    
+    // Supplier filter
+    const supplierFilter = itemBox.querySelector('.supplier-filter-select');
+    if (supplierFilter) {
+        supplierFilter.addEventListener('change', function() {
+            filterItems(boxIndex);
+        });
+    }
+    
+    // Category filter
+    const categoryFilter = itemBox.querySelector('.category-filter-select');
+    if (categoryFilter) {
+        categoryFilter.addEventListener('change', function() {
+            filterItems(boxIndex);
+        });
+    }
+    
+    // Apply filters button
+    const applyFiltersBtn = itemBox.querySelector('.apply-filters-btn');
+    if (applyFiltersBtn) {
+        applyFiltersBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            filterItems(boxIndex);
+        });
+    }
+    
+    // Add another item from supplier button
+    const addAnotherBtn = itemBox.querySelector('.add-another-from-supplier-btn');
+    if (addAnotherBtn) {
+        addAnotherBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            addItemBox();
+        });
+    }
+    
+    // Add another item box button
+    const addAnotherBoxBtn = itemBox.querySelector('.add-another-item-btn');
+    if (addAnotherBoxBtn) {
+        addAnotherBoxBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            addItemBox();
+        });
+    }
+    
+    // Change item button
+    const changeItemBtn = itemBox.querySelector('.change-item-btn');
+    if (changeItemBtn) {
+        changeItemBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            resetItemBox(boxIndex);
+        });
+    }
+    
+    // Remove item button
+    const removeItemBtn = itemBox.querySelector('.remove-item');
+    if (removeItemBtn) {
+        removeItemBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            removeItemBox(boxIndex);
+        });
+    }
+    
+    // Quantity input
+    const quantityInput = itemBox.querySelector('.quantity-input');
+    if (quantityInput) {
+        quantityInput.addEventListener('change', function() {
+            updateItemTotalCost(boxIndex);
+        });
+    }
+    
+    // Unit cost input
+    const unitCostInput = itemBox.querySelector('.unit-cost-input');
+    if (unitCostInput) {
+        unitCostInput.addEventListener('change', function() {
+            updateItemTotalCost(boxIndex);
+        });
+    }
+    
+    // Initialize table with items
+    filterItems(boxIndex);
+}
+
+// Filter and display items in table
+function filterItems(boxIndex) {
+    const container = document.getElementById('reqItems');
+    const itemBoxes = container.querySelectorAll('.item-box');
+    const itemBox = itemBoxes[boxIndex];
+    
+    const searchTerm = itemBox.querySelector('.global-items-search').value.toLowerCase();
+    const supplierFilter = itemBox.querySelector('.supplier-filter-select').value;
+    const categoryFilter = itemBox.querySelector('.category-filter-select').value;
+    
+    console.log(`Filtering items for box ${boxIndex}: search="${searchTerm}", supplier="${supplierFilter}", category="${categoryFilter}"`);
+    
+    const tbody = itemBox.querySelector('.items-table-body');
+    const noResults = itemBox.querySelector('.items-no-results');
+    const loading = itemBox.querySelector('.items-loading');
+    
+    if (!tbody) return;
+    
+    // Show loading
+    loading.style.display = 'block';
+    tbody.innerHTML = '';
+    
+    // Simulate network delay
+    setTimeout(() => {
+        loading.style.display = 'none';
+        
+        // Filter items
+        let filteredItems = supplierItemsData.filter(item => {
+            const matchSearch = !searchTerm || 
+                item.item__name.toLowerCase().includes(searchTerm) ||
+                item.item__category__name.toLowerCase().includes(searchTerm) ||
+                item.item__unit.toLowerCase().includes(searchTerm);
+            
+            const matchSupplier = !supplierFilter || item.supplier_id == supplierFilter;
+            const matchCategory = !categoryFilter || item.item__category__name === categoryFilter;
+            
+            return matchSearch && matchSupplier && matchCategory;
+        });
+        
+        console.log(`Found ${filteredItems.length} matching items`);
+        
+        if (filteredItems.length === 0) {
+            noResults.style.display = 'block';
+            return;
+        } else {
+            noResults.style.display = 'none';
+        }
+        
+        // Remove duplicates (same item from same supplier)
+        const seen = new Set();
+        filteredItems = filteredItems.filter(item => {
+            const key = `${item.item_id}-${item.supplier_id}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+        
+        // Populate table
+        filteredItems.forEach((item, index) => {
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>${item.item__name}</td>
+                <td>${item.item__category__name}</td>
+                <td>${item.supplier__name}</td>
+                <td>${item.item__unit}</td>
+                <td style="text-align: right;">₱${parseFloat(item.item__unit_cost || 0).toFixed(2)}</td>
+                <td style="text-align: right;">${item.stock_on_hand}</td>
+                <td style="text-align: center;">
+                    <button type="button" class="btn small select-item-btn" data-index="${index}" data-box="${boxIndex}" style="padding: 4px 8px; font-size: 12px;">
+                        Select
+                    </button>
+                </td>
+            `;
+            
+            // Add select handler
+            const selectBtn = row.querySelector('.select-item-btn');
+            selectBtn.addEventListener('click', function() {
+                selectItem(boxIndex, item);
+            });
+            
+            tbody.appendChild(row);
+        });
+    }, 300);
+}
+
+// Select item from table
+function selectItem(boxIndex, itemData) {
+    console.log(`Selected item for box ${boxIndex}:`, itemData);
+    
+    const container = document.getElementById('reqItems');
+    const itemBoxes = container.querySelectorAll('.item-box');
+    const itemBox = itemBoxes[boxIndex];
+    
+    // Hide table, show details
+    itemBox.querySelector('.items-table-container').style.display = 'none';
+    const detailsSection = itemBox.querySelector('.selected-item-details');
+    detailsSection.style.display = 'block';
+    
+    // Populate fields
+    itemBox.querySelector('.item-input').value = itemData.item__name;
+    itemBox.querySelector('.item-id-hidden').value = itemData.item_id;
+    
+    itemBox.querySelector('.category-input').value = itemData.item__category__name;
+    itemBox.querySelector('.category-hidden').value = itemData.item__category__name;
+    
+    itemBox.querySelector('.supplier-input').value = itemData.supplier__name;
+    itemBox.querySelector('.supplier-name-hidden').value = itemData.supplier__name;
+    itemBox.querySelector('.supplier-id-hidden').value = itemData.supplier_id;
+    
+    itemBox.querySelector('.unit-input').value = itemData.item__unit;
+    itemBox.querySelector('.unit-hidden').value = itemData.item__unit;
+    
+    const unitCostInput = itemBox.querySelector('.unit-cost-input');
+    unitCostInput.value = parseFloat(itemData.item__unit_cost || 0).toFixed(2);
+    
+    itemBox.querySelector('.quantity-input').value = 1;
+    
+    // Calculate initial total
+    updateItemTotalCost(boxIndex);
+    
+    // Store selected item data
+    selectedItemsData[boxIndex] = itemData;
+}
+
+// Update item total cost
+function updateItemTotalCost(boxIndex) {
+    const container = document.getElementById('reqItems');
+    const itemBoxes = container.querySelectorAll('.item-box');
+    const itemBox = itemBoxes[boxIndex];
+    
+    const quantity = parseInt(itemBox.querySelector('.quantity-input').value) || 0;
+    const unitCost = parseFloat(itemBox.querySelector('.unit-cost-input').value) || 0;
+    const totalCost = quantity * unitCost;
+    
+    itemBox.querySelector('.total-cost').value = totalCost.toFixed(2);
+    
+    // Update grand total
+    updateGrandTotal();
+}
+
+// Update grand total
+function updateGrandTotal() {
+    const container = document.getElementById('reqItems');
+    const itemBoxes = container.querySelectorAll('.item-box');
+    
+    let grandTotal = 0;
+    itemBoxes.forEach(box => {
+        const totalInput = box.querySelector('.total-cost');
+        if (totalInput) {
+            grandTotal += parseFloat(totalInput.value) || 0;
+        }
+    });
+    
+    const grandTotalElement = document.getElementById('grandTotal');
+    if (grandTotalElement) {
+        grandTotalElement.textContent = '$' + grandTotal.toFixed(2);
+    }
+}
+
+// Add new item box
+function addItemBox() {
+    const container = document.getElementById('reqItems');
+    const itemBoxCount = container.querySelectorAll('.item-box').length;
+    
+    const newBox = document.createElement('div');
+    newBox.className = 'item-box';
+    newBox.innerHTML = `
+        <!-- Item Search and Filter Section -->
+        <div class="form-grid four-cols" style="margin-bottom: 15px;">
+            <div class="form-group">
+                <label>Search Items</label>
+                <div class="search-box">
+                    <input type="text" placeholder="Search by name, category, or unit..." 
+                           class="global-items-search" autocomplete="off" style="width: 100%;" />
+                </div>
+            </div>
+            
+            <div class="form-group">
+                <label>Filter by Supplier</label>
+                <select class="supplier-filter-select">
+                    <option value="">All Suppliers</option>
+                    {% for supplier in suppliers %}
+                    <option value="{{ supplier.supplier_id }}">{{ supplier.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label>Filter by Category</label>
+                <select class="category-filter-select">
+                    <option value="">All Categories</option>
+                    {% for category in categories %}
+                    <option value="{{ category }}">{{ category }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label>&nbsp;</label>
+                <button type="button" class="btn primary apply-filters-btn" style="width: 100%;">
+                    Apply Filters
+                </button>
+            </div>
+        </div>
+
+        <!-- Items Table -->
+        <div class="form-group">
+            <div class="items-table-container">
+                <div class="items-search" style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+                    <div style="display: flex; align-items: center;">
+                        
+                    </div>
+                    <button type="button" class="btn primary add-another-item-btn">
+                        + Add Another Item Box
+                    </button>
+                </div>
+                
+                <div class="items-table-wrapper" style="max-height: 300px; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px;">
+                    <table class="items-table" style="width: 100%; border-collapse: collapse;">
+                        <thead style="background: #f7f9fb; position: sticky; top: 0;">
+                            <tr>
+                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Item Name</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Category</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Supplier</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Unit</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Unit Cost</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Stock</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody class="items-table-body">
+                            <!-- Items will be populated here -->
+                        </tbody>
+                    </table>
+                    <div class="items-no-results" style="padding: 20px; text-align: center; color: #666; display: none;">
+                        No items found. Try adjusting your search filters.
+                    </div>
+                    <div class="items-loading" style="padding: 20px; text-align: center; color: #666; display: none;">
+                        <i class="fas fa-spinner fa-spin"></i> Loading items...
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Selected Item Details -->
+        <div class="selected-item-details" style="display: none;">
+            <div class="selected-item-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <h4 style="margin: 0;">Selected Item Details</h4>
+                <div>
+                    <button type="button" class="btn small change-item-btn" style="margin-right: 8px;">
+                        Change Item
+                    </button>
+                    <button type="button" class="btn primary add-another-from-supplier-btn">
+                        + Add Another Item
+                    </button>
+                </div>
+            </div>
+            
+            <!-- Hidden field for supplier -->
+            <input type="hidden" name="supplier_id[]" class="supplier-id-hidden" required />
+            
+            <div class="form-grid four-cols">
+                <div class="form-group">
+                    <label>Selected Item <span class="required">*</span></label>
+                    <input type="text" class="item-input readonly" readonly>
+                    <input type="hidden" name="item_id[]" class="item-id-hidden">
+                </div>
+
+                <div class="form-group">
+                    <label>Category</label>
+                    <input type="text" class="category-input readonly" readonly>
+                    <input type="hidden" name="category[]" class="category-hidden">
+                </div>
+
+                <div class="form-group">
+                    <label>Supplier</label>
+                    <input type="text" class="supplier-input readonly" readonly>
+                    <input type="hidden" name="supplier_name[]" class="supplier-name-hidden">
+                </div>
+
+                <div class="form-group">
+                    <label>Quantity <span class="required">*</span></label>
+                    <input type="number" name="quantity[]" min="1" value="1" class="quantity-input" required>
+                </div>
+            </div>
+
+            <div class="form-grid three-cols">
+                <div class="form-group">
+                    <label>Unit of Measurement</label>
+                    <input type="text" class="unit-input readonly" readonly>
+                    <input type="hidden" name="unit[]" class="unit-hidden">
+                </div>
+
+                <div class="form-group">
+                    <label>Estimated Unit Cost ($)</label>
+                    <input type="number" name="unit_cost[]" value="0" step="0.01" class="unit-cost-input readonly" readonly>
+                </div>
+
+                <div class="form-group">
+                    <label>Total Cost ($)</label>
+                    <input type="text" name="total_cost[]" class="readonly total-cost" readonly value="0.00">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>Item Description/Purpose</label>
+                <textarea name="specifications[]" placeholder="Why do you need this specific item?"></textarea>
+            </div>
+        </div>
+
+        <a href="#" class="remove-item">Remove Item</a>
+    `;
+    
+    container.appendChild(newBox);
+    setupItemBox(itemBoxCount);
+    console.log(`Added new item box #${itemBoxCount}`);
+}
+
+// Reset item box
+function resetItemBox(boxIndex) {
+    const container = document.getElementById('reqItems');
+    const itemBoxes = container.querySelectorAll('.item-box');
+    const itemBox = itemBoxes[boxIndex];
+    
+    itemBox.querySelector('.items-table-container').style.display = 'block';
+    itemBox.querySelector('.selected-item-details').style.display = 'none';
+    
+    // Clear all fields
+    itemBox.querySelector('.global-items-search').value = '';
+    itemBox.querySelector('.supplier-filter-select').value = '';
+    itemBox.querySelector('.category-filter-select').value = '';
+    
+    itemBox.querySelector('.item-input').value = '';
+    itemBox.querySelector('.item-id-hidden').value = '';
+    itemBox.querySelector('.category-input').value = '';
+    itemBox.querySelector('.supplier-input').value = '';
+    itemBox.querySelector('.supplier-id-hidden').value = '';
+    itemBox.querySelector('.unit-input').value = '';
+    itemBox.querySelector('.quantity-input').value = 1;
+    itemBox.querySelector('.unit-cost-input').value = 0;
+    itemBox.querySelector('.total-cost').value = '0.00';
+    itemBox.querySelector('textarea').value = '';
+    
+    selectedItemsData[boxIndex] = null;
+    filterItems(boxIndex);
+    updateGrandTotal();
+}
+
+// Remove item box
+function removeItemBox(boxIndex) {
+    const container = document.getElementById('reqItems');
+    const itemBoxes = container.querySelectorAll('.item-box');
+    
+    if (itemBoxes.length <= 1) {
+        alert('You must have at least one item in the requisition.');
+        return;
+    }
+    
+    itemBoxes[boxIndex].remove();
+    selectedItemsData.splice(boxIndex, 1);
+    updateGrandTotal();
+    console.log(`Removed item box #${boxIndex}`);
+}
+
+// Initialize on page load
+document.addEventListener('DOMContentLoaded', function() {
+    // ...existing code...
+    
+    // Initialize create requisition
+    initializeCreateRequisition();
+    
+    // Handle form submission
+    const requisitionForm = document.getElementById('requisitionForm');
+    if (requisitionForm) {
+        requisitionForm.addEventListener('submit', function(e) {
+            // Form will submit normally via POST to inventory_create_requisition view
+            // No need to intercept - let Django handle it
+        });
+    }
+});
+

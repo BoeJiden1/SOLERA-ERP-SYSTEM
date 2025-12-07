@@ -2,6 +2,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.utils import timezone
 from main.models import Employee, Requisition, RequisitionItem, Item, SupplierItem, Inventory
+from django.db.models import Exists, OuterRef, Q
 import logging
 
 logger = logging.getLogger(__name__)
