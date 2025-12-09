@@ -21,6 +21,7 @@ urlpatterns = [
     path("dashboard/superadmin/suppliers/delete/<int:supplier_id>/", views.delete_supplier, name="delete_supplier"),
     
     path("dashboard/inventory", views.inventory_dashboard, name="inventory_dashboard"),
+    path("dashboard/inventory/create-requisition/", views.inventory_create_requisition, name="inventory_create_requisition"),
     path('override-stock/', views.override_stock, name='override_stock'),
     path("dashboard/staff/", views.staff_dashboard, name="staff_dashboard"), 
     path("dashboard/staff/create-requisition/", views.create_requisition, name="create_requisition"),

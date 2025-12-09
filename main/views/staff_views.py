@@ -35,7 +35,28 @@ def create_requisition(request):
                 print("Validation failed. Missing required fields.")
                 return redirect('staff_dashboard')
             
-            # Create Requisition record
+            # ============================================
+            # VALIDATE DATE FORMAT
+            # ============================================
+            try:
+                # Parse the date to ensure it's valid
+                from datetime import datetime
+                parsed_date = datetime.strptime(needed_by, '%Y-%m-%d').date()
+                
+                # Also check if date is in the future
+                today = timezone.now().date()
+                if parsed_date < today:
+                    messages.warning(request, 'Date needed is in the past. The requisition will still be created.')
+                    print(f"Date warning: {parsed_date} is in the past, but allowing submission.")
+                    
+            except ValueError as e:
+                messages.error(request, f'Invalid date format. Please use YYYY-MM-DD format. Error: {str(e)}')
+                print(f"Invalid date format: {needed_by} - Error: {e}")
+                return redirect('staff_dashboard')
+            
+            # ============================================
+            # CREATE REQUISITION RECORD
+            # ============================================
             requisition = Requisition.objects.create(
                 branch=employee.branch,
                 requested_by=employee,

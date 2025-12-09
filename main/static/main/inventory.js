@@ -4,6 +4,11 @@
 let currentReceivingItems = [];
 let returnItems = [];
 
+// ===== REQUISITION FORM FUNCTIONS =====
+let requisitionSelectedItems = [];
+let requisitionItemBoxCounter = 1;
+let isRequisitionFormInitialized = false; // Flag to track initialization
+
 function openReceivingForm(poId) {
     console.log('Opening receiving form for PO:', poId);
     
@@ -618,6 +623,807 @@ function closeDRViewer() {
     document.getElementById('drViewerContent').innerHTML = '';
 }
 
+// ===== REQUISITION FORM FUNCTIONS =====
+
+// Initialize requisition form - UPDATED
+function initRequisitionForm() {
+    console.log('Initializing requisition form...');
+    
+    // PREVENT MULTIPLE INITIALIZATIONS
+    if (isRequisitionFormInitialized) {
+        console.log('Requisition form already initialized. Skipping...');
+        return;
+    }
+    
+    // Set date requested
+    const now = new Date();
+    const formattedDate = now.toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+    });
+    const dateField = document.getElementById('date-requested');
+    if (dateField) dateField.value = formattedDate;
+
+    // Set min date for needed_by
+    const today = new Date().toISOString().split('T')[0];
+    const dateNeededField = document.querySelector('input[name="needed_by"]');
+    if (dateNeededField) {
+        dateNeededField.min = today;
+    }
+
+    // Initialize supplier items from JSON
+    try {
+        const supplierItemsJson = document.getElementById('supplier_items_json');
+        if (supplierItemsJson && supplierItemsJson.textContent) {
+            window.supplierItems = JSON.parse(supplierItemsJson.textContent);
+            console.log('Loaded supplier items:', window.supplierItems.length);
+            
+            // Populate supplier and category filters for all existing item boxes
+            document.querySelectorAll('.item-box').forEach(itemBox => {
+                populateSupplierFilterInBox(itemBox);
+                populateCategoryFilterInBox(itemBox);
+                populateItemsTableInBox(itemBox);
+            });
+        } else {
+            console.error('No supplier items JSON found');
+            window.supplierItems = [];
+        }
+    } catch (e) {
+        console.error('Error parsing supplier items JSON:', e);
+        window.supplierItems = [];
+    }
+
+    // Setup event listeners
+    setupRequisitionEventListeners();
+    
+    // MARK AS INITIALIZED
+    isRequisitionFormInitialized = true;
+    console.log('Requisition form initialization complete.');
+}
+
+// Setup event listeners for requisition form - FIXED
+function setupRequisitionEventListeners() {
+    console.log('Setting up requisition event listeners...');
+    
+    // Clear any existing global event listeners first
+    document.removeEventListener('input', handleGlobalSearch);
+    document.removeEventListener('change', handleFilterChange);
+    document.removeEventListener('click', handleApplyFilters);
+    
+    // Add new event listeners using event delegation
+    document.addEventListener('input', handleGlobalSearch);
+    document.addEventListener('change', handleFilterChange);
+    document.addEventListener('click', handleApplyFilters);
+    
+    // Add button listeners
+    const addItemBtn = document.getElementById('addItem');
+    if (addItemBtn) {
+        addItemBtn.addEventListener('click', addNewRequisitionItemBox);
+    }
+    
+    const addAnotherItemBtn = document.querySelector('.add-another-item-btn');
+    if (addAnotherItemBtn) {
+        addAnotherItemBtn.addEventListener('click', addNewRequisitionItemBox);
+    }
+    
+    const requisitionForm = document.getElementById('requisitionForm');
+    if (requisitionForm) {
+        requisitionForm.addEventListener('submit', validateRequisitionForm);
+    }
+}
+
+// Event handler functions for event delegation - NEW
+function handleGlobalSearch(e) {
+    if (e.target.classList.contains('global-items-search')) {
+        console.log('Global search triggered');
+        clearTimeout(window.searchTimeout);
+        window.searchTimeout = setTimeout(() => {
+            filterRequisitionItemsTable();
+        }, 300);
+    }
+}
+
+function handleFilterChange(e) {
+    if (e.target.classList.contains('supplier-filter-select') || 
+        e.target.classList.contains('category-filter-select')) {
+        console.log('Filter change triggered');
+        filterRequisitionItemsTable();
+    }
+}
+
+function handleApplyFilters(e) {
+    if (e.target.classList.contains('apply-filters-btn')) {
+        console.log('Apply filters button clicked');
+        e.preventDefault();
+        filterRequisitionItemsTable();
+    }
+}
+
+// Filter items table based on search and filters - FIXED
+function filterRequisitionItemsTable() {
+    console.log('Filtering items table...');
+    
+    // Find ALL active item boxes
+    const activeItemBoxes = document.querySelectorAll('.item-box');
+    
+    activeItemBoxes.forEach((itemBox, boxIndex) => {
+        // Get filter values from THIS specific item box
+        const globalSearch = itemBox.querySelector('.global-items-search');
+        const supplierFilter = itemBox.querySelector('.supplier-filter-select');
+        const categoryFilter = itemBox.querySelector('.category-filter-select');
+        
+        if (!globalSearch && !supplierFilter && !categoryFilter) {
+            console.log(`No filters found in item box ${boxIndex}`);
+            return;
+        }
+        
+        const searchTerm = globalSearch ? globalSearch.value.trim().toLowerCase() : '';
+        const supplierId = supplierFilter ? supplierFilter.value : '';
+        const category = categoryFilter ? categoryFilter.value : '';
+        
+        console.log(`Box ${boxIndex} - Search: "${searchTerm}", Supplier: ${supplierId}, Category: ${category}`);
+        
+        // Get the items table within this specific item box
+        const itemsTableBody = itemBox.querySelector('.items-table-body');
+        if (!itemsTableBody) {
+            console.log(`No items table body in box ${boxIndex}`);
+            return;
+        }
+        
+        const rows = itemsTableBody.querySelectorAll('tr');
+        let visibleCount = 0;
+        
+        rows.forEach(row => {
+            // Skip rows that have no data
+            if (!row.dataset.itemId) return;
+            
+            const itemName = row.cells[0].textContent.toLowerCase();
+            const categoryCell = row.cells[1].textContent.toLowerCase();
+            const supplierCell = row.cells[2].textContent.toLowerCase();
+            const rowSupplierId = row.dataset.supplierId || '';
+            const rowCategory = row.dataset.category || '';
+            
+            const matchesSearch = !searchTerm || 
+                itemName.includes(searchTerm) || 
+                categoryCell.includes(searchTerm) ||
+                supplierCell.includes(searchTerm);
+            
+            const matchesSupplier = !supplierId || rowSupplierId === supplierId;
+            const matchesCategory = !category || 
+                rowCategory.toLowerCase().includes(category.toLowerCase()) ||
+                categoryCell.includes(category.toLowerCase());
+            
+            if (matchesSearch && matchesSupplier && matchesCategory) {
+                row.style.display = '';
+                visibleCount++;
+            } else {
+                row.style.display = 'none';
+            }
+        });
+        
+        console.log(`Box ${boxIndex}: ${visibleCount} items visible out of ${rows.length}`);
+        
+        // Show/hide no results message in this specific item box
+        const noResults = itemBox.querySelector('.items-no-results');
+        if (noResults) {
+            if (visibleCount === 0) {
+                noResults.style.display = 'block';
+                // Update the message based on filters
+                let message = 'No items found.';
+                if (supplierId) {
+                    const supplierName = supplierFilter ? supplierFilter.options[supplierFilter.selectedIndex]?.text : 'this supplier';
+                    message = `No items found for ${supplierName}. Try changing filters or search.`;
+                }
+                noResults.innerHTML = `
+                    <div style="text-align: center; padding: 20px; color: #666;">
+                        <i class="fas fa-exclamation-triangle"></i> ${message}
+                    </div>
+                `;
+            } else {
+                noResults.style.display = 'none';
+            }
+        }
+        
+        // Show supplier filter status if filtered
+        const filterStatus = itemBox.querySelector('.filter-status');
+        if (!filterStatus) {
+            // Create filter status element if it doesn't exist
+            const statusDiv = document.createElement('div');
+            statusDiv.className = 'filter-status';
+            statusDiv.style.cssText = 'font-size: 12px; color: #666; margin-top: 5px; font-style: italic;';
+            itemBox.querySelector('.items-table-container')?.appendChild(statusDiv);
+        }
+        
+        const statusElement = itemBox.querySelector('.filter-status');
+        if (statusElement && supplierId) {
+            const supplierName = supplierFilter ? supplierFilter.options[supplierFilter.selectedIndex]?.text : 'Selected Supplier';
+            statusElement.textContent = `Showing items from ${supplierName}`;
+        } else if (statusElement) {
+            statusElement.textContent = 'Showing all items';
+        }
+    });
+}
+
+// NEW FUNCTION: Add another item from the same supplier - UPDATED
+function addAnotherItemFromSupplier(itemBox) {
+    if (!itemBox) return;
+    
+    const selectedDetails = itemBox.querySelector('.selected-item-details');
+    if (!selectedDetails || selectedDetails.style.display !== 'block') {
+        // If no item is selected, just add a new empty box
+        addNewRequisitionItemBox();
+        return;
+    }
+    
+    // Get the current supplier ID from the selected item
+    const supplierIdHidden = itemBox.querySelector('.supplier-id-hidden');
+    const currentSupplierId = supplierIdHidden ? supplierIdHidden.value : '';
+    
+    // Get the current supplier name
+    const supplierInput = itemBox.querySelector('.supplier-input');
+    const currentSupplierName = supplierInput ? supplierInput.value : '';
+    
+    // Create a new item box
+    const newItemBox = addNewRequisitionItemBox();
+    if (!newItemBox) return;
+    
+    // Set the supplier filter to the current supplier in the NEW box
+    if (currentSupplierId) {
+        const supplierFilter = newItemBox.querySelector('.supplier-filter-select');
+        if (supplierFilter) {
+            supplierFilter.value = currentSupplierId;
+            console.log('Setting supplier filter in new box to:', currentSupplierId);
+        }
+        
+        // Clear other filters in the new box
+        const categoryFilter = newItemBox.querySelector('.category-filter-select');
+        if (categoryFilter) {
+            categoryFilter.value = '';
+        }
+        
+        const searchInput = newItemBox.querySelector('.global-items-search');
+        if (searchInput) {
+            searchInput.value = '';
+        }
+        
+        // Apply filters to show items from this supplier in the NEW box
+        filterRequisitionItemsTable();
+        
+        // Show a notification about the filter
+        const statusElement = newItemBox.querySelector('.filter-status');
+        if (statusElement && currentSupplierName) {
+            statusElement.textContent = `Showing items from ${currentSupplierName}`;
+        }
+    }
+    
+    // Scroll to the new item box
+    newItemBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// Select an item
+function selectRequisitionItem(itemIndex) {
+    if (!window.supplierItems || !window.supplierItems[itemIndex]) {
+        alert('Item not found. Please refresh the page and try again.');
+        return;
+    }
+    
+    const item = window.supplierItems[itemIndex];
+    
+    // Check if item has a supplier
+    if (!item.supplier_id || item.supplier__name === 'No active supplier') {
+        const confirmProceed = confirm(
+            'This item has no active supplier. \n\n' +
+            'If you proceed, the requisition will be created without a specific supplier. ' +
+            'Purchasing will need to find a supplier for this item. \n\n' +
+            'Do you want to continue?'
+        );
+        
+        if (!confirmProceed) {
+            return;
+        }
+    }
+    
+    // Find the active item box (first one without selected item or create new)
+    let itemBox = document.querySelector('.item-box .selected-item-details:not([style*="display: block"])')?.closest('.item-box');
+    if (!itemBox) {
+        itemBox = addNewRequisitionItemBox();
+    }
+    
+    if (!itemBox) return;
+    
+    // Populate item details
+    const selectedDetails = itemBox.querySelector('.selected-item-details');
+    const inputs = {
+        item: itemBox.querySelector('.item-input'),
+        category: itemBox.querySelector('.category-input'),
+        supplier: itemBox.querySelector('.supplier-input'),
+        unit: itemBox.querySelector('.unit-input'),
+        unitCost: itemBox.querySelector('.unit-cost-input'),
+        totalCost: itemBox.querySelector('.total-cost'),
+        quantity: itemBox.querySelector('.quantity-input'),
+        itemIdHidden: itemBox.querySelector('.item-id-hidden'),
+        categoryHidden: itemBox.querySelector('.category-hidden'),
+        supplierNameHidden: itemBox.querySelector('.supplier-name-hidden'),
+        unitHidden: itemBox.querySelector('.unit-hidden'),
+        supplierIdHidden: itemBox.querySelector('.supplier-id-hidden')
+    };
+    
+    // Set visible values
+    inputs.item.value = item.item__name;
+    inputs.category.value = item.item__category__name || '';
+    inputs.supplier.value = item.supplier__name || 'No supplier selected';
+    inputs.unit.value = item.item__unit || 'pcs';
+    inputs.unitCost.value = parseFloat(item.item__unit_cost || 0).toFixed(2);
+    inputs.quantity.value = 1;
+    inputs.totalCost.value = (parseFloat(inputs.unitCost.value) * 1).toFixed(2);
+    
+    // Set hidden values
+    inputs.itemIdHidden.value = item.item_id;
+    inputs.categoryHidden.value = item.item__category__name || '';
+    inputs.supplierNameHidden.value = item.supplier__name || '';
+    inputs.unitHidden.value = item.item__unit || 'pcs';
+    inputs.supplierIdHidden.value = item.supplier_id || '';
+    
+    // Show selected details
+    selectedDetails.style.display = 'block';
+    
+    // Update grand total
+    updateRequisitionGrandTotal();
+    
+    // Scroll to show the selected item
+    selectedDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    
+    console.log('Selected item:', item.item__name, 'Supplier:', item.supplier__name);
+}
+
+// Show item selection (hide selected details) - UPDATED
+function showRequisitionItemSelection(itemBox) {
+    if (!itemBox) return;
+    
+    const selectedDetails = itemBox.querySelector('.selected-item-details');
+    if (selectedDetails) {
+        selectedDetails.style.display = 'none';
+        
+        // Clear the inputs
+        const inputs = selectedDetails.querySelectorAll('input, textarea');
+        inputs.forEach(input => {
+            if (!input.classList.contains('readonly')) {
+                input.value = '';
+            }
+        });
+        
+        // Scroll to top of item box
+        itemBox.querySelector('.items-table-container')?.scrollIntoView({ 
+            behavior: 'smooth', 
+            block: 'start' 
+        });
+    }
+}
+
+// Add new item box with independent filters - UPDATED
+function addNewRequisitionItemBox() {
+    console.log('Adding new requisition item box...');
+    
+    const itemsContainer = document.getElementById('reqItems');
+    if (!itemsContainer) {
+        console.error('No items container found');
+        return null;
+    }
+    
+    const firstItemBox = document.querySelector('.item-box');
+    if (!firstItemBox) {
+        console.error('No first item box found to clone');
+        return null;
+    }
+    
+    // Clone the first item box
+    const newItemBox = firstItemBox.cloneNode(true);
+    requisitionItemBoxCounter++;
+    
+    console.log('New item box cloned, counter:', requisitionItemBoxCounter);
+    
+    // Clear selected details
+    const selectedDetails = newItemBox.querySelector('.selected-item-details');
+    if (selectedDetails) {
+        selectedDetails.style.display = 'none';
+        
+        // Clear inputs except filters
+        const inputs = newItemBox.querySelectorAll('input, textarea, select');
+        inputs.forEach(input => {
+            // FIX: Use consistent array notation for Django
+            if (input.name && (input.name.includes('item_id') || input.name.includes('supplier_id') || 
+                input.name.includes('quantity') || input.name.includes('unit_cost') || 
+                input.name.includes('specifications') || input.name.includes('unit') || 
+                input.name.includes('category') || input.name.includes('supplier_name') || 
+                input.name.includes('total_cost'))) {
+                // Ensure all array fields use simple [] notation without indexes
+                const baseName = input.name.replace(/\[\d*\]/, '');
+                input.name = baseName + '[]';
+                console.log(`Renamed field to: ${input.name}`);
+            }
+            
+            // Clear value if it's not a filter or search box
+            if (input.type !== 'hidden' && 
+                !input.classList.contains('supplier-filter-select') &&
+                !input.classList.contains('category-filter-select') &&
+                !input.classList.contains('global-items-search')) {
+                input.value = '';
+            }
+        });
+    }
+    
+    // Setup remove button
+    const removeBtn = newItemBox.querySelector('.remove-item');
+    if (removeBtn) {
+        removeBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            removeRequisitionItemBox(newItemBox);
+        });
+    }
+    
+    // Add event listener for quantity input
+    const quantityInput = newItemBox.querySelector('.quantity-input');
+    if (quantityInput) {
+        quantityInput.addEventListener('input', function() {
+            updateRequisitionItemCost(this);
+        });
+    }
+    
+    // Add to container
+    itemsContainer.appendChild(newItemBox);
+    
+    // Populate supplier and category filters
+    populateSupplierFilterInBox(newItemBox);
+    populateCategoryFilterInBox(newItemBox);
+    
+    // Re-populate items table
+    populateItemsTableInBox(newItemBox);
+    
+    // Setup search input event listener
+    const searchInput = newItemBox.querySelector('.global-items-search');
+    if (searchInput) {
+        searchInput.addEventListener('input', function() {
+            console.log('Search input in new box changed');
+            filterRequisitionItemsTable();
+        });
+    }
+    
+    return newItemBox;
+}
+
+// Helper function to populate supplier filter in a specific box - FIXED
+function populateSupplierFilterInBox(itemBox) {
+    const supplierFilter = itemBox.querySelector('.supplier-filter-select');
+    if (!supplierFilter || !window.supplierItems) {
+        console.log('No supplier filter found or no supplier items loaded');
+        return;
+    }
+    
+    console.log('Populating supplier filter for item box');
+    
+    // Store current value if it exists
+    const currentValue = supplierFilter.value;
+    
+    // Clear existing options except the first one
+    while (supplierFilter.options.length > 1) {
+        supplierFilter.remove(1);
+    }
+    
+    // Get unique suppliers
+    const uniqueSuppliers = {};
+    window.supplierItems.forEach(item => {
+        if (item.supplier_id && item.supplier__name) {
+            // Only add if not already added (avoid duplicates)
+            if (!uniqueSuppliers[item.supplier_id]) {
+                uniqueSuppliers[item.supplier_id] = item.supplier__name;
+            }
+        }
+    });
+    
+    console.log('Unique suppliers found:', Object.keys(uniqueSuppliers).length);
+    
+    // Add suppliers sorted alphabetically
+    Object.keys(uniqueSuppliers).sort((a, b) => {
+        return uniqueSuppliers[a].localeCompare(uniqueSuppliers[b]);
+    }).forEach(supplierId => {
+        const option = document.createElement('option');
+        option.value = supplierId;
+        option.textContent = uniqueSuppliers[supplierId];
+        supplierFilter.appendChild(option);
+    });
+    
+    // Restore previous value if it still exists
+    if (currentValue && Array.from(supplierFilter.options).some(opt => opt.value === currentValue)) {
+        supplierFilter.value = currentValue;
+    }
+    
+    // Add event listener for filter change
+    supplierFilter.addEventListener('change', function() {
+        console.log('Supplier filter changed:', this.value);
+        filterRequisitionItemsTable();
+    });
+}
+
+// Add a populateCategoryFilterInBox function - NEW
+function populateCategoryFilterInBox(itemBox) {
+    const categoryFilter = itemBox.querySelector('.category-filter-select');
+    if (!categoryFilter || !window.supplierItems) return;
+    
+    // Store current value
+    const currentValue = categoryFilter.value;
+    
+    // Clear existing options except the first one
+    while (categoryFilter.options.length > 1) {
+        categoryFilter.remove(1);
+    }
+    
+    // Get unique categories
+    const uniqueCategories = {};
+    window.supplierItems.forEach(item => {
+        const category = item.item__category__name || 'Uncategorized';
+        if (category && !uniqueCategories[category]) {
+            uniqueCategories[category] = category;
+        }
+    });
+    
+    // Add categories sorted alphabetically
+    Object.keys(uniqueCategories).sort().forEach(category => {
+        const option = document.createElement('option');
+        option.value = category;
+        option.textContent = category;
+        categoryFilter.appendChild(option);
+    });
+    
+    // Restore previous value
+    if (currentValue) {
+        categoryFilter.value = currentValue;
+    }
+    
+    // Add event listener
+    categoryFilter.addEventListener('change', function() {
+        console.log('Category filter changed:', this.value);
+        filterRequisitionItemsTable();
+    });
+}
+
+// Populate items table in a specific item box - UPDATED
+function populateItemsTableInBox(itemBox) {
+    const tbody = itemBox.querySelector('.items-table-body');
+    if (!tbody) return;
+    
+    tbody.innerHTML = '';
+    
+    if (!window.supplierItems || window.supplierItems.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="7" class="text-center" style="padding: 20px; color: #666;">
+                    <i class="fas fa-exclamation-triangle"></i> No items available. Please add items through the "Add New Item" section first.
+                </td>
+            </tr>
+        `;
+        return;
+    }
+    
+    // Group items by name to show with multiple suppliers
+    const itemsByName = {};
+    window.supplierItems.forEach((item, index) => {
+        const itemKey = item.item__name;
+        if (!itemsByName[itemKey]) {
+            itemsByName[itemKey] = [];
+        }
+        itemsByName[itemKey].push({...item, originalIndex: index});
+    });
+    
+    // Create rows for each item (with multiple supplier options)
+    Object.keys(itemsByName).forEach(itemName => {
+        const suppliers = itemsByName[itemName];
+        
+        suppliers.forEach((item, supplierIndex) => {
+            const row = document.createElement('tr');
+            row.dataset.itemId = item.item_id;
+            row.dataset.supplierId = item.supplier_id;
+            row.dataset.category = item.item__category__name || '';
+            row.dataset.supplierName = item.supplier__name || '';
+            row.dataset.originalIndex = item.originalIndex;
+            
+            // Stock status indicator
+            let stockIndicator = '';
+            const stockOnHand = item.stock_on_hand || 0;
+            if (stockOnHand > 20) {
+                stockIndicator = `<span class="badge badge-success">${stockOnHand}</span>`;
+            } else if (stockOnHand > 0) {
+                stockIndicator = `<span class="badge badge-warning">${stockOnHand} (Low)</span>`;
+            } else {
+                stockIndicator = `<span class="badge badge-secondary">No stock</span>`;
+            }
+            
+            row.innerHTML = `
+                <td>${item.item__name}</td>
+                <td>${item.item__category__name || 'Uncategorized'}</td>
+                <td>${item.supplier__name || 'Unknown Supplier'}</td>
+                <td>${item.item__unit || 'pcs'}</td>
+                <td style="text-align: right;">₱${parseFloat(item.item__unit_cost || 0).toFixed(2)}</td>
+                <td style="text-align: right;">${stockIndicator}</td>
+                <td style="text-align: center;">
+                    <button type="button" class="btn btn-primary btn-sm select-item-btn" 
+                            data-index="${item.originalIndex}">
+                        <i class="fas fa-plus"></i> Select
+                    </button>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+    });
+    
+    // Add filter status indicator
+    const existingStatus = itemBox.querySelector('.filter-status');
+    if (existingStatus) {
+        existingStatus.remove();
+    }
+}
+
+// Remove item box
+function removeRequisitionItemBox(itemBox) {
+    if (!itemBox) return;
+    
+    const itemsContainer = document.getElementById('reqItems');
+    const allItemBoxes = document.querySelectorAll('.item-box');
+    
+    // Don't remove the last item box
+    if (allItemBoxes.length <= 1) {
+        // Instead of removing, clear the selected item
+        showRequisitionItemSelection(itemBox);
+        return;
+    }
+    
+    if (itemsContainer && itemBox.parentNode === itemsContainer) {
+        itemsContainer.removeChild(itemBox);
+        updateRequisitionGrandTotal();
+    }
+}
+
+// Update item cost when quantity changes
+function updateRequisitionItemCost(quantityInput) {
+    const itemBox = quantityInput.closest('.item-box');
+    if (!itemBox) return;
+    
+    const unitCostInput = itemBox.querySelector('.unit-cost-input');
+    const totalCostInput = itemBox.querySelector('.total-cost');
+    
+    if (unitCostInput && totalCostInput) {
+        const quantity = parseFloat(quantityInput.value) || 0;
+        const unitCost = parseFloat(unitCostInput.value) || 0;
+        const totalCost = quantity * unitCost;
+        
+        totalCostInput.value = totalCost.toFixed(2);
+        updateRequisitionGrandTotal();
+    }
+}
+
+// Update grand total
+function updateRequisitionGrandTotal() {
+    const totalCostInputs = document.querySelectorAll('.total-cost');
+    let grandTotal = 0;
+    
+    totalCostInputs.forEach(input => {
+        const value = parseFloat(input.value) || 0;
+        grandTotal += value;
+    });
+    
+    const grandTotalElement = document.getElementById('grandTotal');
+    if (grandTotalElement) {
+        grandTotalElement.textContent = `₱${grandTotal.toFixed(2)}`;
+    }
+}
+
+// Validate requisition form before submission - UPDATED WITH DEBUG LOGGING
+function validateRequisitionForm(e) {
+    console.log('=== FORM SUBMISSION DEBUG ===');
+    
+    const title = document.getElementById('requisition-title');
+    const description = document.getElementById('requisition-description');
+    const neededBy = document.querySelector('input[name="needed_by"]');
+    const priorityLevel = document.querySelector('select[name="priority_level"]');
+    const requisitionType = document.querySelector('select[name="type"]');
+    
+    // Check basic fields
+    if (!title || !title.value.trim()) {
+        alert('Please enter a requisition title.');
+        e.preventDefault();
+        title.focus();
+        return false;
+    }
+    
+    if (!description || !description.value.trim()) {
+        alert('Please enter a requisition description.');
+        e.preventDefault();
+        description.focus();
+        return false;
+    }
+    
+    if (!neededBy || !neededBy.value) {
+        alert('Please select a date needed.');
+        e.preventDefault();
+        neededBy.focus();
+        return false;
+    }
+    
+    if (!priorityLevel || !priorityLevel.value) {
+        alert('Please select a priority level.');
+        e.preventDefault();
+        priorityLevel.focus();
+        return false;
+    }
+    
+    if (!requisitionType || !requisitionType.value) {
+        alert('Please select a requisition type.');
+        e.preventDefault();
+        requisitionType.focus();
+        return false;
+    }
+    
+    // Check if at least one item is selected
+    const selectedItems = document.querySelectorAll('.selected-item-details[style*="display: block"]');
+    console.log(`Found ${selectedItems.length} selected items`);
+    
+    if (selectedItems.length === 0) {
+        alert('Please select at least one item for the requisition.');
+        e.preventDefault();
+        return false;
+    }
+    
+    // Debug: Log all form data
+    const formData = new FormData(document.getElementById('requisitionForm'));
+    console.log('Form data entries:');
+    for (let [key, value] of formData.entries()) {
+        console.log(`${key}: ${value}`);
+    }
+    
+    // Count items
+    const itemIds = formData.getAll('item_id[]');
+    const quantities = formData.getAll('quantity[]');
+    const supplierIds = formData.getAll('supplier_id[]');
+    
+    console.log(`Item IDs: ${itemIds.length} (${itemIds.join(', ')})`);
+    console.log(`Quantities: ${quantities.length} (${quantities.join(', ')})`);
+    console.log(`Supplier IDs: ${supplierIds.length} (${supplierIds.join(', ')})`);
+    
+    if (itemIds.length === 0) {
+        alert('No items found in the form. Please select at least one item.');
+        e.preventDefault();
+        return false;
+    }
+    
+    // Validate each selected item has a quantity
+    let allItemsValid = true;
+    selectedItems.forEach((details, index) => {
+        const quantityInput = details.querySelector('.quantity-input');
+        if (!quantityInput || !quantityInput.value || parseFloat(quantityInput.value) <= 0) {
+            alert(`Please enter a valid quantity for item ${index + 1}.`);
+            allItemsValid = false;
+            if (quantityInput) quantityInput.focus();
+        }
+    });
+    
+    if (!allItemsValid) {
+        e.preventDefault();
+        return false;
+    }
+    
+    console.log('Form validation passed.');
+    console.log(`Submitting ${itemIds.length} items to server`);
+    console.log('=== END DEBUG ===');
+    
+    return true;
+}
+
+// Clean up requisition form event listeners
+function cleanupRequisitionForm() {
+    console.log('Cleaning up requisition form...');
+    isRequisitionFormInitialized = false;
+}
+
 // ===== EXISTING INVENTORY FUNCTIONS =====
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -636,6 +1442,17 @@ document.addEventListener("DOMContentLoaded", () => {
             link.classList.add('active');
             const target = document.getElementById(link.dataset.page);
             target.classList.add('active');
+            
+            // Initialize requisition form if we're on the create-requisition page
+            if (link.dataset.page === 'create-requisition') {
+                console.log('Switching to create-requisition page, initializing form...');
+                // Reset initialization flag
+                isRequisitionFormInitialized = false;
+                // Initialize requisition form
+                setTimeout(() => {
+                    initRequisitionForm();
+                }, 100);
+            }
         });
     });
 
@@ -672,6 +1489,40 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
     }, true);
+    
+    // Delegated events for dynamic elements (must be inside DOMContentLoaded)
+    document.addEventListener('click', function(e) {
+        // Select item button
+        if (e.target.closest('.select-item-btn')) {
+            const btn = e.target.closest('.select-item-btn');
+            const index = btn.getAttribute('data-index');
+            selectRequisitionItem(index);
+        }
+        
+        // Change item button - shows all items (normal behavior)
+        if (e.target.closest('.change-item-btn')) {
+            const itemBox = e.target.closest('.item-box');
+            showRequisitionItemSelection(itemBox);
+        }
+        
+        // Add another from supplier button - creates new box with same supplier filter
+        if (e.target.closest('.add-another-from-supplier-btn')) {
+            const itemBox = e.target.closest('.item-box');
+            addAnotherItemFromSupplier(itemBox);
+        }
+        
+        // Remove item box
+        if (e.target.closest('.remove-item')) {
+            e.preventDefault();
+            removeRequisitionItemBox(e.target.closest('.item-box'));
+        }
+        
+        // Quantity input changes
+        if (e.target.closest('.quantity-input')) {
+            const quantityInput = e.target.closest('.quantity-input');
+            updateRequisitionItemCost(quantityInput);
+        }
+    });
 });
 
 function openOverride(id, itemName, currentStock) {
@@ -701,6 +1552,11 @@ window.addEventListener('click', (e) => {
     const drViewerModal = document.getElementById('drViewerModal');
     if (e.target === drViewerModal) {
         closeDRViewer();
+    }
+    
+    const deliveryModal = document.getElementById('deliveryModal');
+    if (e.target === deliveryModal) {
+        closeDeliveryModal();
     }
 });
 
@@ -912,146 +1768,6 @@ function loadReceivingInspection() {
     });
 }
 
-// Replace the existing form submit handler in DOMContentLoaded
-document.addEventListener('DOMContentLoaded', function() {
-    // EXISTING CODE - Page navigation and section activation
-    const links = document.querySelectorAll('[data-page]');
-    const sections = document.querySelectorAll('.page');
-
-    links.forEach(link => {
-        link.addEventListener('click', e => {
-            e.preventDefault();
-
-            // Remove active class from all links and sections
-            links.forEach(l => l.classList.remove('active'));
-            sections.forEach(s => s.classList.remove('active'));
-
-            // Add active class to clicked link and target section
-            link.classList.add('active');
-            const target = document.getElementById(link.dataset.page);
-            target.classList.add('active');
-        });
-    });
-
-    // EXISTING CODE - Handle quick action buttons
-    const quickActionBtns = document.querySelectorAll('[data-page]');
-    quickActionBtns.forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            if (btn.hasAttribute('data-page')) {
-                e.preventDefault();
-                const targetSection = btn.getAttribute('data-page');
-                const targetLink = document.querySelector(`[data-page="${targetSection}"]`);
-                if (targetLink) {
-                    targetLink.click();
-                }
-            }
-        });
-    });
-
-    // EXISTING CODE - URL section activation
-    try {
-        const params = new URLSearchParams(window.location.search);
-        let section = params.get('section') || '';
-        if (!section && window.location.hash) section = window.location.hash.replace('#','');
-        if (section) {
-            const link = document.querySelector('[data-page="'+section+'"]');
-            if (link) {
-                link.click();
-            } else {
-                const target = document.getElementById(section);
-                if (target) {
-                    document.querySelectorAll('[data-page]').forEach(a=>a.classList.remove('active'));
-                    const sidebarLink = document.querySelector('[data-page="'+section+'"]');
-                    if (sidebarLink) sidebarLink.classList.add('active');
-                    document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
-                    target.classList.add('active');
-                }
-            }
-        }
-    } catch (err) {
-        console.warn('Failed to activate section from URL', err);
-    }
-
-    // EXISTING CODE - Delivery modal date setting
-    const today = new Date().toISOString().split('T')[0];
-    const dateField = document.getElementById('deliveryDate');
-    if (dateField && !dateField.value) {
-        dateField.value = today;
-    }
-
-    // EXISTING CODE - Iframe error handling
-    document.addEventListener('error', function(e) {
-        if (e.target.tagName === 'IFRAME' || e.target.tagName === 'IMG') {
-            const errorElement = document.getElementById(e.target.id + 'Error');
-            if (errorElement) {
-                errorElement.style.display = 'block';
-            }
-        }
-    }, true);
-
-    // RECEIVING FORM SUBMISSION HANDLER
-    const receivingForm = document.getElementById('receivingForm');
-    if (receivingForm) {
-        receivingForm.addEventListener('submit', function(e) {
-            e.preventDefault();
-            submitReceivingForm();
-        });
-    }
-
-    // EXISTING CODE - Modal close handlers
-    window.addEventListener('click', (e) => {
-        const modal = document.getElementById('receivingModal');
-        if (e.target === modal) {
-            closeReceivingForm();
-        }
-        
-        const overrideModal = document.getElementById('overrideModal');
-        if (e.target === overrideModal) {
-            closeOverride();
-        }
-        
-        const drViewerModal = document.getElementById('drViewerModal');
-        if (e.target === drViewerModal) {
-            closeDRViewer();
-        }
-    });
-    
-    // DELIVERY FORM HANDLER
-    const deliveryForm = document.getElementById('deliveryForm');
-    if (deliveryForm) {
-        deliveryForm.addEventListener('submit', function(e) {
-            e.preventDefault();
-            
-            const formData = new FormData(this);
-            
-            fetch(this.action, {
-                method: 'POST',
-                body: formData,
-                headers: {
-                    'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value,
-                    'X-Requested-With': 'XMLHttpRequest'
-                }
-            })
-            .then(response => {
-                if (response.redirected) {
-                    // If there's a redirect, reload the page
-                    window.location.reload();
-                } else if (response.ok) {
-                    // Handle successful submission
-                    closeDeliveryModal();
-                    window.location.reload(); // Reload to show updated status
-                } else {
-                    throw new Error('Submission failed');
-                }
-            })
-            .catch(error => {
-                console.error('Error:', error);
-                alert('Error submitting delivery receipt. Please try again.');
-            });
-        });
-    }
-});
-
 // Helper function for closing delivery modal (if exists)
 function closeDeliveryModal() {
     const deliveryModal = document.getElementById('deliveryModal');
@@ -1060,530 +1776,73 @@ function closeDeliveryModal() {
     }
 }
 
-// ===== CREATE REQUISITION FUNCTIONS (INVENTORY) =====
-// These functions handle the create requisition form in inventory dashboard
-// They replicate the staff requisition logic exactly
-
-let selectedItemsData = [];
-let supplierItemsData = [];
-
-// Load supplier items from JSON data
-function loadSupplierItems() {
-    const scriptTag = document.getElementById('supplier_items_json');
-    if (scriptTag) {
-        try {
-            supplierItemsData = JSON.parse(scriptTag.textContent);
-            console.log('Loaded supplier items:', supplierItemsData.length);
-        } catch (e) {
-            console.error('Error parsing supplier items:', e);
-            supplierItemsData = [];
-        }
-    }
-}
-
-// Initialize create requisition form
-function initializeCreateRequisition() {
-    loadSupplierItems();
+// STOCK FORECASTING FUNCTIONS
+function filterForecastTable() {
+    const statusFilter = document.getElementById('filterStatus').value;
+    const searchTerm = document.getElementById('searchForecast').value.toLowerCase();
+    const rows = document.querySelectorAll('#forecastTable tbody .forecast-row');
     
-    // Set today's date
-    const today = new Date();
-    const dateStr = today.getFullYear() + '-' + 
-                    String(today.getMonth() + 1).padStart(2, '0') + '-' + 
-                    String(today.getDate()).padStart(2, '0');
-    const dateField = document.getElementById('date-requested');
-    if (dateField) {
-        dateField.value = dateStr + ' ' + today.toLocaleTimeString();
-    }
+    let criticalCount = 0;
+    let warningCount = 0;
     
-    // Setup add item button
-    const addItemBtn = document.getElementById('addItem');
-    if (addItemBtn) {
-        addItemBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            addItemBox();
-        });
-    }
-    
-    // Setup initial item box
-    setupItemBox(0);
-}
-
-// Setup event listeners for an item box
-function setupItemBox(boxIndex) {
-    const container = document.getElementById('reqItems');
-    if (!container) return;
-    
-    const itemBoxes = container.querySelectorAll('.item-box');
-    const itemBox = itemBoxes[boxIndex];
-    if (!itemBox) return;
-    
-    // Search input
-    const searchInput = itemBox.querySelector('.global-items-search');
-    if (searchInput) {
-        searchInput.addEventListener('keyup', function() {
-            filterItems(boxIndex);
-        });
-    }
-    
-    // Supplier filter
-    const supplierFilter = itemBox.querySelector('.supplier-filter-select');
-    if (supplierFilter) {
-        supplierFilter.addEventListener('change', function() {
-            filterItems(boxIndex);
-        });
-    }
-    
-    // Category filter
-    const categoryFilter = itemBox.querySelector('.category-filter-select');
-    if (categoryFilter) {
-        categoryFilter.addEventListener('change', function() {
-            filterItems(boxIndex);
-        });
-    }
-    
-    // Apply filters button
-    const applyFiltersBtn = itemBox.querySelector('.apply-filters-btn');
-    if (applyFiltersBtn) {
-        applyFiltersBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            filterItems(boxIndex);
-        });
-    }
-    
-    // Add another item from supplier button
-    const addAnotherBtn = itemBox.querySelector('.add-another-from-supplier-btn');
-    if (addAnotherBtn) {
-        addAnotherBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            addItemBox();
-        });
-    }
-    
-    // Add another item box button
-    const addAnotherBoxBtn = itemBox.querySelector('.add-another-item-btn');
-    if (addAnotherBoxBtn) {
-        addAnotherBoxBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            addItemBox();
-        });
-    }
-    
-    // Change item button
-    const changeItemBtn = itemBox.querySelector('.change-item-btn');
-    if (changeItemBtn) {
-        changeItemBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            resetItemBox(boxIndex);
-        });
-    }
-    
-    // Remove item button
-    const removeItemBtn = itemBox.querySelector('.remove-item');
-    if (removeItemBtn) {
-        removeItemBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            removeItemBox(boxIndex);
-        });
-    }
-    
-    // Quantity input
-    const quantityInput = itemBox.querySelector('.quantity-input');
-    if (quantityInput) {
-        quantityInput.addEventListener('change', function() {
-            updateItemTotalCost(boxIndex);
-        });
-    }
-    
-    // Unit cost input
-    const unitCostInput = itemBox.querySelector('.unit-cost-input');
-    if (unitCostInput) {
-        unitCostInput.addEventListener('change', function() {
-            updateItemTotalCost(boxIndex);
-        });
-    }
-    
-    // Initialize table with items
-    filterItems(boxIndex);
-}
-
-// Filter and display items in table
-function filterItems(boxIndex) {
-    const container = document.getElementById('reqItems');
-    const itemBoxes = container.querySelectorAll('.item-box');
-    const itemBox = itemBoxes[boxIndex];
-    
-    const searchTerm = itemBox.querySelector('.global-items-search').value.toLowerCase();
-    const supplierFilter = itemBox.querySelector('.supplier-filter-select').value;
-    const categoryFilter = itemBox.querySelector('.category-filter-select').value;
-    
-    console.log(`Filtering items for box ${boxIndex}: search="${searchTerm}", supplier="${supplierFilter}", category="${categoryFilter}"`);
-    
-    const tbody = itemBox.querySelector('.items-table-body');
-    const noResults = itemBox.querySelector('.items-no-results');
-    const loading = itemBox.querySelector('.items-loading');
-    
-    if (!tbody) return;
-    
-    // Show loading
-    loading.style.display = 'block';
-    tbody.innerHTML = '';
-    
-    // Simulate network delay
-    setTimeout(() => {
-        loading.style.display = 'none';
+    rows.forEach(row => {
+        const status = row.getAttribute('data-status');
+        const itemText = row.textContent.toLowerCase();
         
-        // Filter items
-        let filteredItems = supplierItemsData.filter(item => {
-            const matchSearch = !searchTerm || 
-                item.item__name.toLowerCase().includes(searchTerm) ||
-                item.item__category__name.toLowerCase().includes(searchTerm) ||
-                item.item__unit.toLowerCase().includes(searchTerm);
-            
-            const matchSupplier = !supplierFilter || item.supplier_id == supplierFilter;
-            const matchCategory = !categoryFilter || item.item__category__name === categoryFilter;
-            
-            return matchSearch && matchSupplier && matchCategory;
-        });
+        const statusMatch = statusFilter === 'all' || status === statusFilter;
+        const searchMatch = searchTerm === '' || itemText.includes(searchTerm);
         
-        console.log(`Found ${filteredItems.length} matching items`);
-        
-        if (filteredItems.length === 0) {
-            noResults.style.display = 'block';
-            return;
+        if (statusMatch && searchMatch) {
+            row.style.display = '';
+            if (status === 'critical') criticalCount++;
+            if (status === 'warning') warningCount++;
         } else {
-            noResults.style.display = 'none';
-        }
-        
-        // Remove duplicates (same item from same supplier)
-        const seen = new Set();
-        filteredItems = filteredItems.filter(item => {
-            const key = `${item.item_id}-${item.supplier_id}`;
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-        });
-        
-        // Populate table
-        filteredItems.forEach((item, index) => {
-            const row = document.createElement('tr');
-            row.innerHTML = `
-                <td>${item.item__name}</td>
-                <td>${item.item__category__name}</td>
-                <td>${item.supplier__name}</td>
-                <td>${item.item__unit}</td>
-                <td style="text-align: right;">₱${parseFloat(item.item__unit_cost || 0).toFixed(2)}</td>
-                <td style="text-align: right;">${item.stock_on_hand}</td>
-                <td style="text-align: center;">
-                    <button type="button" class="btn small select-item-btn" data-index="${index}" data-box="${boxIndex}" style="padding: 4px 8px; font-size: 12px;">
-                        Select
-                    </button>
-                </td>
-            `;
-            
-            // Add select handler
-            const selectBtn = row.querySelector('.select-item-btn');
-            selectBtn.addEventListener('click', function() {
-                selectItem(boxIndex, item);
-            });
-            
-            tbody.appendChild(row);
-        });
-    }, 300);
-}
-
-// Select item from table
-function selectItem(boxIndex, itemData) {
-    console.log(`Selected item for box ${boxIndex}:`, itemData);
-    
-    const container = document.getElementById('reqItems');
-    const itemBoxes = container.querySelectorAll('.item-box');
-    const itemBox = itemBoxes[boxIndex];
-    
-    // Hide table, show details
-    itemBox.querySelector('.items-table-container').style.display = 'none';
-    const detailsSection = itemBox.querySelector('.selected-item-details');
-    detailsSection.style.display = 'block';
-    
-    // Populate fields
-    itemBox.querySelector('.item-input').value = itemData.item__name;
-    itemBox.querySelector('.item-id-hidden').value = itemData.item_id;
-    
-    itemBox.querySelector('.category-input').value = itemData.item__category__name;
-    itemBox.querySelector('.category-hidden').value = itemData.item__category__name;
-    
-    itemBox.querySelector('.supplier-input').value = itemData.supplier__name;
-    itemBox.querySelector('.supplier-name-hidden').value = itemData.supplier__name;
-    itemBox.querySelector('.supplier-id-hidden').value = itemData.supplier_id;
-    
-    itemBox.querySelector('.unit-input').value = itemData.item__unit;
-    itemBox.querySelector('.unit-hidden').value = itemData.item__unit;
-    
-    const unitCostInput = itemBox.querySelector('.unit-cost-input');
-    unitCostInput.value = parseFloat(itemData.item__unit_cost || 0).toFixed(2);
-    
-    itemBox.querySelector('.quantity-input').value = 1;
-    
-    // Calculate initial total
-    updateItemTotalCost(boxIndex);
-    
-    // Store selected item data
-    selectedItemsData[boxIndex] = itemData;
-}
-
-// Update item total cost
-function updateItemTotalCost(boxIndex) {
-    const container = document.getElementById('reqItems');
-    const itemBoxes = container.querySelectorAll('.item-box');
-    const itemBox = itemBoxes[boxIndex];
-    
-    const quantity = parseInt(itemBox.querySelector('.quantity-input').value) || 0;
-    const unitCost = parseFloat(itemBox.querySelector('.unit-cost-input').value) || 0;
-    const totalCost = quantity * unitCost;
-    
-    itemBox.querySelector('.total-cost').value = totalCost.toFixed(2);
-    
-    // Update grand total
-    updateGrandTotal();
-}
-
-// Update grand total
-function updateGrandTotal() {
-    const container = document.getElementById('reqItems');
-    const itemBoxes = container.querySelectorAll('.item-box');
-    
-    let grandTotal = 0;
-    itemBoxes.forEach(box => {
-        const totalInput = box.querySelector('.total-cost');
-        if (totalInput) {
-            grandTotal += parseFloat(totalInput.value) || 0;
+            row.style.display = 'none';
         }
     });
     
-    const grandTotalElement = document.getElementById('grandTotal');
-    if (grandTotalElement) {
-        grandTotalElement.textContent = '$' + grandTotal.toFixed(2);
-    }
+    // Update counters
+    document.getElementById('criticalCount').textContent = criticalCount;
+    document.getElementById('warningCount').textContent = warningCount;
 }
 
-// Add new item box
-function addItemBox() {
-    const container = document.getElementById('reqItems');
-    const itemBoxCount = container.querySelectorAll('.item-box').length;
-    
-    const newBox = document.createElement('div');
-    newBox.className = 'item-box';
-    newBox.innerHTML = `
-        <!-- Item Search and Filter Section -->
-        <div class="form-grid four-cols" style="margin-bottom: 15px;">
-            <div class="form-group">
-                <label>Search Items</label>
-                <div class="search-box">
-                    <input type="text" placeholder="Search by name, category, or unit..." 
-                           class="global-items-search" autocomplete="off" style="width: 100%;" />
-                </div>
-            </div>
-            
-            <div class="form-group">
-                <label>Filter by Supplier</label>
-                <select class="supplier-filter-select">
-                    <option value="">All Suppliers</option>
-                    {% for supplier in suppliers %}
-                    <option value="{{ supplier.supplier_id }}">{{ supplier.name }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            
-            <div class="form-group">
-                <label>Filter by Category</label>
-                <select class="category-filter-select">
-                    <option value="">All Categories</option>
-                    {% for category in categories %}
-                    <option value="{{ category }}">{{ category }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            
-            <div class="form-group">
-                <label>&nbsp;</label>
-                <button type="button" class="btn primary apply-filters-btn" style="width: 100%;">
-                    Apply Filters
-                </button>
-            </div>
-        </div>
-
-        <!-- Items Table -->
-        <div class="form-group">
-            <div class="items-table-container">
-                <div class="items-search" style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
-                    <div style="display: flex; align-items: center;">
-                        
-                    </div>
-                    <button type="button" class="btn primary add-another-item-btn">
-                        + Add Another Item Box
-                    </button>
-                </div>
-                
-                <div class="items-table-wrapper" style="max-height: 300px; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px;">
-                    <table class="items-table" style="width: 100%; border-collapse: collapse;">
-                        <thead style="background: #f7f9fb; position: sticky; top: 0;">
-                            <tr>
-                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Item Name</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Category</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Supplier</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: left;">Unit</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Unit Cost</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">Stock</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody class="items-table-body">
-                            <!-- Items will be populated here -->
-                        </tbody>
-                    </table>
-                    <div class="items-no-results" style="padding: 20px; text-align: center; color: #666; display: none;">
-                        No items found. Try adjusting your search filters.
-                    </div>
-                    <div class="items-loading" style="padding: 20px; text-align: center; color: #666; display: none;">
-                        <i class="fas fa-spinner fa-spin"></i> Loading items...
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Selected Item Details -->
-        <div class="selected-item-details" style="display: none;">
-            <div class="selected-item-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-                <h4 style="margin: 0;">Selected Item Details</h4>
-                <div>
-                    <button type="button" class="btn small change-item-btn" style="margin-right: 8px;">
-                        Change Item
-                    </button>
-                    <button type="button" class="btn primary add-another-from-supplier-btn">
-                        + Add Another Item
-                    </button>
-                </div>
-            </div>
-            
-            <!-- Hidden field for supplier -->
-            <input type="hidden" name="supplier_id[]" class="supplier-id-hidden" required />
-            
-            <div class="form-grid four-cols">
-                <div class="form-group">
-                    <label>Selected Item <span class="required">*</span></label>
-                    <input type="text" class="item-input readonly" readonly>
-                    <input type="hidden" name="item_id[]" class="item-id-hidden">
-                </div>
-
-                <div class="form-group">
-                    <label>Category</label>
-                    <input type="text" class="category-input readonly" readonly>
-                    <input type="hidden" name="category[]" class="category-hidden">
-                </div>
-
-                <div class="form-group">
-                    <label>Supplier</label>
-                    <input type="text" class="supplier-input readonly" readonly>
-                    <input type="hidden" name="supplier_name[]" class="supplier-name-hidden">
-                </div>
-
-                <div class="form-group">
-                    <label>Quantity <span class="required">*</span></label>
-                    <input type="number" name="quantity[]" min="1" value="1" class="quantity-input" required>
-                </div>
-            </div>
-
-            <div class="form-grid three-cols">
-                <div class="form-group">
-                    <label>Unit of Measurement</label>
-                    <input type="text" class="unit-input readonly" readonly>
-                    <input type="hidden" name="unit[]" class="unit-hidden">
-                </div>
-
-                <div class="form-group">
-                    <label>Estimated Unit Cost ($)</label>
-                    <input type="number" name="unit_cost[]" value="0" step="0.01" class="unit-cost-input readonly" readonly>
-                </div>
-
-                <div class="form-group">
-                    <label>Total Cost ($)</label>
-                    <input type="text" name="total_cost[]" class="readonly total-cost" readonly value="0.00">
-                </div>
-            </div>
-
-            <div class="form-group">
-                <label>Item Description/Purpose</label>
-                <textarea name="specifications[]" placeholder="Why do you need this specific item?"></textarea>
-            </div>
-        </div>
-
-        <a href="#" class="remove-item">Remove Item</a>
-    `;
-    
-    container.appendChild(newBox);
-    setupItemBox(itemBoxCount);
-    console.log(`Added new item box #${itemBoxCount}`);
+function resetForecastFilters() {
+    document.getElementById('filterStatus').value = 'all';
+    document.getElementById('searchForecast').value = '';
+    filterForecastTable();
 }
 
-// Reset item box
-function resetItemBox(boxIndex) {
-    const container = document.getElementById('reqItems');
-    const itemBoxes = container.querySelectorAll('.item-box');
-    const itemBox = itemBoxes[boxIndex];
+// NEW DELIVERY MODAL FUNCTIONS
+function openDeliveryModal(poId, supplierName) {
+    document.getElementById('modalPOId').value = poId;
+    document.getElementById('modalPONumber').textContent = poId;
+    document.getElementById('modalSupplierName').textContent = supplierName;
     
-    itemBox.querySelector('.items-table-container').style.display = 'block';
-    itemBox.querySelector('.selected-item-details').style.display = 'none';
+    // Set form action with the correct PO ID
+    const form = document.getElementById('deliveryForm');
+    form.action = `/dashboard/inventory/mark-delivered/${poId}/`;
     
-    // Clear all fields
-    itemBox.querySelector('.global-items-search').value = '';
-    itemBox.querySelector('.supplier-filter-select').value = '';
-    itemBox.querySelector('.category-filter-select').value = '';
+    // Set today's date as default
+    const today = new Date().toISOString().split('T')[0];
+    document.getElementById('deliveryDate').value = today;
     
-    itemBox.querySelector('.item-input').value = '';
-    itemBox.querySelector('.item-id-hidden').value = '';
-    itemBox.querySelector('.category-input').value = '';
-    itemBox.querySelector('.supplier-input').value = '';
-    itemBox.querySelector('.supplier-id-hidden').value = '';
-    itemBox.querySelector('.unit-input').value = '';
-    itemBox.querySelector('.quantity-input').value = 1;
-    itemBox.querySelector('.unit-cost-input').value = 0;
-    itemBox.querySelector('.total-cost').value = '0.00';
-    itemBox.querySelector('textarea').value = '';
-    
-    selectedItemsData[boxIndex] = null;
-    filterItems(boxIndex);
-    updateGrandTotal();
+    document.getElementById('deliveryModal').style.display = 'block';
 }
 
-// Remove item box
-function removeItemBox(boxIndex) {
-    const container = document.getElementById('reqItems');
-    const itemBoxes = container.querySelectorAll('.item-box');
-    
-    if (itemBoxes.length <= 1) {
-        alert('You must have at least one item in the requisition.');
-        return;
-    }
-    
-    itemBoxes[boxIndex].remove();
-    selectedItemsData.splice(boxIndex, 1);
-    updateGrandTotal();
-    console.log(`Removed item box #${boxIndex}`);
-}
-
-// Initialize on page load
-document.addEventListener('DOMContentLoaded', function() {
-    // ...existing code...
-    
-    // Initialize create requisition
-    initializeCreateRequisition();
-    
-    // Handle form submission
-    const requisitionForm = document.getElementById('requisitionForm');
-    if (requisitionForm) {
-        requisitionForm.addEventListener('submit', function(e) {
-            // Form will submit normally via POST to inventory_create_requisition view
-            // No need to intercept - let Django handle it
-        });
-    }
-});
-
+// Export functions that need to be globally available
+window.openDeliveryModal = openDeliveryModal;
+window.closeDeliveryModal = closeDeliveryModal;
+window.openReceivingForm = openReceivingForm;
+window.closeReceivingForm = closeReceivingForm;
+window.viewReceivingReport = viewReceivingReport;
+window.openOverride = openOverride;
+window.closeOverride = closeOverride;
+window.filterForecastTable = filterForecastTable;
+window.resetForecastFilters = resetForecastFilters;
+window.initRequisitionForm = initRequisitionForm;
+window.selectRequisitionItem = selectRequisitionItem;
+window.showRequisitionItemSelection = showRequisitionItemSelection;
+window.updateRequisitionItemCost = updateRequisitionItemCost;
+window.updateRequisitionGrandTotal = updateRequisitionGrandTotal;
+window.filterRequisitionItemsTable = filterRequisitionItemsTable;
+window.addAnotherItemFromSupplier = addAnotherItemFromSupplier;

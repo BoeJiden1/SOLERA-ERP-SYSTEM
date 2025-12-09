@@ -134,6 +134,109 @@
         .text-muted {
             color: #6c757d !important;
         }
+        
+        /* Additional styles for requisition form */
+        .requisition-form .form-section {
+            margin-bottom: 20px;
+            padding: 20px;
+        }
+        
+        .requisition-form .section-title {
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #e9ecef;
+            color: #2c3e50;
+        }
+        
+        .requisition-form .items-container {
+            margin-top: 15px;
+        }
+        
+        .requisition-form .item-box {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            position: relative;
+        }
+        
+        .requisition-form .remove-item {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: #dc3545;
+            text-decoration: none;
+            font-size: 12px;
+        }
+        
+        .requisition-form .items-table-container {
+            margin-top: 15px;
+        }
+        
+        .requisition-form .items-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        
+        .requisition-form .items-table th {
+            background: #f7f9fb;
+            padding: 8px;
+            border-bottom: 1px solid #e0e0e0;
+            text-align: left;
+            font-weight: 600;
+        }
+        
+        .requisition-form .items-table td {
+            padding: 8px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .requisition-form .items-table tbody tr:hover {
+            background-color: #f8f9fa;
+        }
+        
+        .requisition-form .selected-item-details {
+            margin-top: 20px;
+            padding: 15px;
+            background: #e8f5e9;
+            border-radius: 6px;
+            border-left: 4px solid #28a745;
+        }
+        
+        .requisition-form .total-estimated {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 6px;
+            text-align: right;
+            font-size: 18px;
+            border-top: 2px solid #dee2e6;
+        }
+        
+        .requisition-form .readonly {
+            background-color: #f8f9fa;
+            cursor: not-allowed;
+        }
+        
+        .requisition-form .search-box {
+            position: relative;
+        }
+        
+        .requisition-form .items-table-wrapper {
+            max-height: 300px;
+            overflow-y: auto;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            margin-top: 10px;
+        }
+        
+        .requisition-form .items-loading,
+        .requisition-form .items-no-results {
+            padding: 20px;
+            text-align: center;
+            color: #666;
+        }
     </style>
 </head>
 <body>
@@ -159,16 +262,17 @@
 
     <!-- Main layout - EXACT COPY OF SUPERADMIN STRUCTURE -->
     <div class="main-container">
-        <!-- Sidebar - UPDATED WITH INCOMING DELIVERIES -->
+        <!-- Sidebar - UPDATED WITH CREATE REQUISITION -->
         <nav class="sidebar">
             <ul>
                 <li><h2 class="muted">Inventory Officer</h2></li>
                 <li><a href="#" data-page="dashboard" class="active"><i class="fas fa-boxes" style="width:18px;"></i> Dashboard</a></li>
                 <li><a href="#" data-page="stock"><i class="fas fa-warehouse" style="width:18px;"></i> Stock Management</a></li>
                 <li><a href="#" data-page="add-item"><i class="fas fa-plus-square" style="width:18px;"></i> Add New Item</a></li>
+                <li><a href="#" data-page="create-requisition"><i class="fas fa-file-alt" style="width:18px;"></i> Create Requisition</a></li>
                 <li><a href="#" data-page="incoming-deliveries"><i class="fas fa-truck-loading" style="width:18px;"></i> Incoming Deliveries</a></li>
                 <li><a href="#" data-page="receiving-inspection"><i class="fas fa-clipboard-check" style="width:18px;"></i> Receiving Inspection</a></li>
-                <li><a href="#" data-page="stock-forecasting"><i class="fas fa-chart-line" style="width:18px;"></i> Stock Forecasting</a></li> <!-- NEW -->
+                <li><a href="#" data-page="stock-forecasting"><i class="fas fa-chart-line" style="width:18px;"></i> Stock Forecasting</a></li>
                 <li><a href="#" data-page="reports"><i class="fas fa-chart-line" style="width:18px;"></i> Reports</a></li>
             </ul>
         </nav>
@@ -411,6 +515,255 @@
                         </form>
                     </div>
                 </div>
+            </section>
+
+            <!-- NEW: Create Requisition Page -->
+            <section id="create-requisition" class="page">
+                <div class="page-header">
+                    <h1><i class="fas fa-file-alt"></i> Create Requisition</h1>
+                    <p class="muted">Fill in the requisition details below and submit for approval.</p>
+                </div>
+
+                <!-- Add supplier items JSON data for requisition form -->
+                <script id="supplier_items_json" type="application/json">
+                    {{ supplier_items_json|safe }}
+                </script>
+
+                <form method="POST" action="{% url 'inventory_create_requisition' %}" id="requisitionForm" class="requisition-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="branch_id" value="{% if employee %}{{ employee.branch.branch_id }}{% endif %}">
+                    <input type="hidden" name="requested_by" value="{% if employee %}{{ employee.employee_id }}{% endif %}">
+
+                    <!-- Requester Information -->
+                    <div class="card form-section">
+                        <h3 class="section-title">Requester Information</h3>
+                        <div class="form-grid three-cols">
+                            <div class="form-group">
+                                <label>Requester Name</label>
+                                <input type="text" name="requester_name" value="{% if employee %}{{ employee.first_name }} {{ employee.last_name }}{% endif %}" readonly class="readonly">
+                            </div>
+                            
+                            <div class="form-group">
+                                <label>Department/Branch</label>
+                                <input type="text" name="department_branch" value="{% if employee %}{{ employee.branch.name }}{% endif %}" readonly class="readonly">
+                            </div>
+                            
+                            <div class="form-group">
+                                <label>Date Requested</label>
+                                <input type="text" name="date_requested" id="date-requested" readonly class="readonly">
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Priority Level</label>
+                            <select name="priority_level" required>
+                                <option value="">Select priority level</option>
+                                <option value="low">Low</option>
+                                <option value="medium" selected>Medium</option>
+                                <option value="high">High</option>
+                                <option value="urgent">Urgent</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Requisition Details -->
+                    <div class="card form-section">
+                        <h3 class="section-title">Requisition Details</h3>
+                        <div class="form-group">
+                            <label>Requisition Title <span class="required">*</span></label>
+                            <input type="text" name="title" id="requisition-title" placeholder="Enter requisition title" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Requisition Description/Purpose <span class="required">*</span></label>
+                            <textarea name="description" id="requisition-description" placeholder="Describe the purpose of this requisition" required></textarea>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Date Needed <span class="required">*</span></label>
+                            <input type="date" name="needed_by" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Requisition Type <span class="required">*</span></label>
+                            <select name="type" required>
+                                <option value="">Select Type</option>
+                                <option value="IN">IN (Stock In)</option>
+                                <option value="OUT">OUT (Stock Out)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Requested Items -->
+                    <div class="card form-section">
+                        <h3 class="section-title">Requested Items</h3>
+                        <div id="reqItems" class="items-container">
+                            <div class="item-box">
+                                <!-- Item Search and Filter Section -->
+                                <div class="form-grid four-cols" style="margin-bottom: 15px;">
+                                    <div class="form-group">
+                                        <label>Search Items</label>
+                                        <div class="search-box">
+                                            <input type="text" placeholder="Search by name, category, or unit..." 
+                                                    class="global-items-search" autocomplete="off" style="width: 100%;" />
+                                        </div>
+                                    </div>
+                                    
+                                    <div class="form-group">
+                                        <label>Filter by Supplier</label>
+                                        <select class="supplier-filter-select">
+                                            <option value="">All Suppliers</option>
+                                            {% for supplier in suppliers %}
+                                            <option value="{{ supplier.supplier_id }}">{{ supplier.name }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </div>
+                                    
+                                    <div class="form-group">
+                                        <label>Filter by Category</label>
+                                        <select class="category-filter-select">
+                                            <option value="">All Categories</option>
+                                            {% for category in categories %}
+                                            <option value="{{ category.name }}">{{ category.name }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </div>
+                                    
+                                    <div class="form-group">
+                                        <label>&nbsp;</label>
+                                        <button type="button" class="btn btn-primary apply-filters-btn" style="width: 100%;">
+                                            Apply Filters
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Items Table -->
+                                <div class="form-group">
+                                    <div class="items-table-container">
+                                        <div class="items-search" style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+                                            <div style="display: flex; align-items: center;">
+                                                <!-- Search placeholder -->
+                                            </div>
+                                            <button type="button" class="btn btn-primary add-another-item-btn">
+                                                + Add Another Item Box
+                                            </button>
+                                        </div>
+                                        
+                                        <div class="items-table-wrapper">
+                                            <table class="items-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Item Name</th>
+                                                        <th>Category</th>
+                                                        <th>Supplier</th>
+                                                        <th>Unit</th>
+                                                        <th style="text-align: right;">Unit Cost</th>
+                                                        <th style="text-align: right;">Stock</th>
+                                                        <th style="text-align: center;">Action</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="items-table-body">
+                                                    <!-- Items will be populated here -->
+                                                </tbody>
+                                            </table>
+                                            <div class="items-no-results" style="display: none;">
+                                                No items found. Try adjusting your search filters.
+                                            </div>
+                                            <div class="items-loading" style="display: none;">
+                                                <i class="fas fa-spinner fa-spin"></i> Loading items...
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Selected Item Details -->
+                                <div class="selected-item-details" style="display: none;">
+                                    <div class="selected-item-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                                        <h4 style="margin: 0;">Selected Item Details</h4>
+                                        <div>
+                                            <button type="button" class="btn btn-warning btn-sm change-item-btn" style="margin-right: 8px;">
+                                                Change Item
+                                            </button>
+                                            <button type="button" class="btn btn-primary btn-sm add-another-from-supplier-btn">
+                                                + Add Another Item
+                                            </button>
+                                        </div>
+                                    </div>
+                                    
+                                    <!-- Hidden field for supplier -->
+                                    <input type="hidden" name="supplier_id[]" class="supplier-id-hidden" required />
+                                    
+                                    <div class="form-grid four-cols">
+                                        <div class="form-group">
+                                            <label>Selected Item <span class="required">*</span></label>
+                                            <input type="text" class="item-input readonly" readonly>
+                                            <input type="hidden" name="item_id[]" class="item-id-hidden">
+                                        </div>
+
+                                        <div class="form-group">
+                                            <label>Category</label>
+                                            <input type="text" class="category-input readonly" readonly>
+                                            <input type="hidden" name="category[]" class="category-hidden">
+                                        </div>
+
+                                        <div class="form-group">
+                                            <label>Supplier</label>
+                                            <input type="text" class="supplier-input readonly" readonly>
+                                            <input type="hidden" name="supplier_name[]" class="supplier-name-hidden">
+                                        </div>
+
+                                        <div class="form-group">
+                                            <label>Quantity <span class="required">*</span></label>
+                                            <input type="number" name="quantity[]" min="1" value="1" class="quantity-input" required>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-grid three-cols">
+                                        <div class="form-group">
+                                            <label>Unit of Measurement</label>
+                                            <input type="text" class="unit-input readonly" readonly>
+                                            <input type="hidden" name="unit[]" class="unit-hidden">
+                                        </div>
+
+                                        <div class="form-group">
+                                            <label>Estimated Unit Cost ($)</label>
+                                            <input type="number" name="unit_cost[]" value="0" step="0.01" class="unit-cost-input readonly" readonly>
+                                        </div>
+
+                                        <div class="form-group">
+                                            <label>Total Cost ($)</label>
+                                            <input type="text" name="total_cost[]" class="readonly total-cost" readonly value="0.00">
+                                        </div>
+                                    </div>
+
+                                    <div class="form-group">
+                                        <label>Item Description/Purpose</label>
+                                        <textarea name="specifications[]" placeholder="Why do you need this specific item?"></textarea>
+                                    </div>
+                                </div>
+
+                                <a href="#" class="remove-item">Remove Item</a>
+                            </div>
+                        </div>
+
+                        <div class="add-item-btn">
+                            <button id="addItem" type="button" class="btn btn-primary">+ Add New Item Box</button>
+                        </div>
+
+                        <div class="total-estimated">
+                            <strong>Total Estimated Cost:</strong> <span id="grandTotal">$0.00</span>
+                        </div>
+                    </div>
+
+                    <!-- Hidden fields for compatibility -->
+                    <input type="hidden" name="justification" value="">
+                    <input type="hidden" name="notes" value="">
+
+                    <div class="form-actions">
+                        <button type="button" class="btn btn-secondary">Save as Draft</button>
+                        <button type="submit" class="btn btn-primary">Submit Requisition</button>
+                    </div>
+                </form>
             </section>
 
             <!-- NEW: Incoming Deliveries Section -->
@@ -1166,6 +1519,21 @@
                 var target = document.getElementById(page);
                 if(target) target.classList.add('active');
                 window.scrollTo(0,0);
+                
+                // SPECIAL HANDLING FOR CREATE REQUISITION PAGE
+                if (page === 'create-requisition') {
+                    console.log('Switching to create requisition page');
+                    // Reset form initialization flag
+                    if (typeof isRequisitionFormInitialized !== 'undefined') {
+                        isRequisitionFormInitialized = false;
+                    }
+                    // Initialize requisition form with a delay
+                    setTimeout(function() {
+                        if (typeof initRequisitionForm === 'function') {
+                            initRequisitionForm();
+                        }
+                    }, 100);
+                }
             });
         });
 
@@ -1192,6 +1560,17 @@
                 }
             } catch (err) {
                 // Silent fail
+            }
+            
+            // Initialize requisition form if we're on that page on load
+            const requisitionPage = document.getElementById('create-requisition');
+            if (requisitionPage && requisitionPage.classList.contains('active')) {
+                console.log('Create requisition page active on load, initializing form...');
+                setTimeout(function() {
+                    if (typeof initRequisitionForm === 'function') {
+                        initRequisitionForm();
+                    }
+                }, 200);
             }
         });
 
@@ -1286,6 +1665,18 @@ document.addEventListener('DOMContentLoaded', function() {
         
         document.getElementById('criticalCount').textContent = criticalCount;
         document.getElementById('warningCount').textContent = warningCount;
+    }
+    
+    // Initialize requisition form when create-requisition page is active
+    const requisitionPage = document.getElementById('create-requisition');
+    if (requisitionPage && requisitionPage.classList.contains('active')) {
+        console.log('Create requisition page is active on load');
+        // Initialize requisition form with delay
+        setTimeout(function() {
+            if (typeof initRequisitionForm === 'function') {
+                initRequisitionForm();
+            }
+        }, 200);
     }
 });
     </script>

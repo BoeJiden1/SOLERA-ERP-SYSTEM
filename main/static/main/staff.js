@@ -1,4 +1,4 @@
-// staff.js - Enhanced version with search-first approach
+// staff.js - Enhanced version with search-first approach and FIXED for multiple suppliers
 
 // Supplier-items data (use json_script to ensure valid JSON)
 const supplierItems = (function(){
@@ -11,15 +11,38 @@ const supplierItems = (function(){
   }
 })();
 
-// Initialize item map with supplier info
+// DEBUG: Log what was received
+console.log(`Received ${supplierItems.length} supplier items from Django`);
+if (supplierItems.length > 0) {
+  console.log('First 5 supplier items:', supplierItems.slice(0, 5));
+  
+  // Check for multiple suppliers per item
+  const itemsByItemId = {};
+  supplierItems.forEach(si => {
+    if (!itemsByItemId[si.item_id]) {
+      itemsByItemId[si.item_id] = [];
+    }
+    itemsByItemId[si.item_id].push(si.supplier__name);
+  });
+  
+  console.log('Items with multiple suppliers:');
+  Object.keys(itemsByItemId).forEach(itemId => {
+    if (itemsByItemId[itemId].length > 1) {
+      console.log(`  Item ID ${itemId}: ${itemsByItemId[itemId].length} suppliers - ${itemsByItemId[itemId].join(', ')}`);
+    }
+  });
+}
+
+// Initialize item map with supplier info - FIXED: Create separate entries for each supplier-item combination
 const itemMap = {};
 const allCategories = new Set();
 
-// Process supplier items
-supplierItems.forEach(si => {
-  const itemKey = `item_${si.item_id}`;
+// Process supplier items - CREATE UNIQUE ENTRIES FOR EACH SUPPLIER-ITEM COMBINATION
+supplierItems.forEach((si, index) => {
+  // Use index to ensure uniqueness even if same supplier has same item multiple times (unlikely)
+  const uniqueKey = `item_${si.item_id}_supplier_${si.supplier_id}_${index}`;
   
-  itemMap[itemKey] = {
+  itemMap[uniqueKey] = {
     item_id: si.item_id,
     name: si.item__name || 'Unknown Item',
     unit_cost: parseFloat(si.item__unit_cost || 0),
@@ -29,18 +52,20 @@ supplierItems.forEach(si => {
     stock_display: si.stock_display || 'No stock for this branch',
     has_inventory: si.has_inventory || false,
     supplier_id: si.supplier_id || '',
-    supplier_name: si.supplier__name || 'Unknown Supplier'  // Now this should work!
+    supplier_name: si.supplier__name || 'Unknown Supplier',
+    // Keep original data for reference
+    original_data: si
   };
   
   // Add category to set
-  if (itemMap[itemKey].category) {
-    allCategories.add(itemMap[itemKey].category);
+  if (itemMap[uniqueKey].category) {
+    allCategories.add(itemMap[uniqueKey].category);
   }
 });
 
 // Debug: Log what was processed
-console.log(`Processed ${Object.keys(itemMap).length} items from supplier data`);
-console.log(`Sample item:`, Object.values(itemMap)[0]);
+console.log(`Processed ${Object.keys(itemMap).length} unique supplier-item entries in itemMap`);
+console.log(`Sample entries:`, Object.values(itemMap).slice(0, 3));
 
 // Function to get all items (flattened array)
 function getAllItems() {
@@ -94,7 +119,7 @@ function populateCategoryFilter(itemBox) {
   });
 }
 
-// Function to render items table
+// Function to render items table - UPDATED to show supplier-specific rows
 function renderItemsTable(items, itemBox) {
   const itemsTableBody = itemBox.querySelector('.items-table-body');
   const itemsNoResults = itemBox.querySelector('.items-no-results');
@@ -107,7 +132,7 @@ function renderItemsTable(items, itemBox) {
   if (itemsLoading) itemsLoading.style.display = 'none';
   
   if (items && items.length > 0) {
-    items.forEach(item => {
+    items.forEach((item, index) => {
       const stockDisplay = item.stock_display || 
         (item.stock_on_hand === 0 ? 'No stock' : item.stock_on_hand.toString());
       
@@ -123,9 +148,13 @@ function renderItemsTable(items, itemBox) {
       row.dataset.supplierId = item.supplier_id;
       row.dataset.supplierName = item.supplier_name;
       
+      // Add unique identifier for this supplier-item combination
+      row.dataset.uniqueKey = `item_${item.item_id}_supplier_${item.supplier_id}_${index}`;
+      
       row.innerHTML = `
         <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">
           <strong>${item.name}</strong>
+          ${item.supplier_name ? `<br><small style="color: #666; font-size: 0.85em;">Supplier: ${item.supplier_name}</small>` : ''}
         </td>
         <td style="padding: 8px; border-bottom: 1px solid #e0e0e0;">
           ${item.category || '—'}
@@ -144,7 +173,7 @@ function renderItemsTable(items, itemBox) {
           ${stockDisplay}
         </td>
         <td style="padding: 8px; border-bottom: 1px solid #e0e0e0; text-align: center;">
-          <button type="button" class="btn small select-item-btn">Select</button>
+          <button type="button" class="btn small select-item-btn" data-unique-key="${row.dataset.uniqueKey}">Select</button>
         </td>
       `;
       itemsTableBody.appendChild(row);
@@ -182,7 +211,7 @@ function loadItemsWithFilters(itemBox) {
   }, 300);
 }
 
-// Function to select an item
+// Function to select an item - UPDATED to find item by unique key
 function selectItem(itemBox, item) {
   const selectedItemDetails = itemBox.querySelector('.selected-item-details');
   const itemsTableContainer = itemBox.querySelector('.items-table-container');
@@ -623,22 +652,30 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   });
   
-  // Handle item selection from table
+  // Handle item selection from table - UPDATED to use uniqueKey
   document.addEventListener('click', function(e) {
     if (e.target.classList.contains('select-item-btn')) {
       const itemBox = e.target.closest('.item-box');
       const row = e.target.closest('tr');
+      const uniqueKey = e.target.getAttribute('data-unique-key');
       
-      if (row) {
-        selectItem(itemBox, {
-          item_id: row.dataset.itemId,
-          name: row.dataset.itemName,
-          category: row.dataset.category,
-          unit: row.dataset.unit,
-          unit_cost: row.dataset.unitCost,
-          supplier_id: row.dataset.supplierId,
-          supplier_name: row.dataset.supplierName
-        });
+      if (row && uniqueKey) {
+        // Find the item in our itemMap using the unique key
+        const item = itemMap[uniqueKey];
+        if (item) {
+          selectItem(itemBox, item);
+        } else {
+          // Fallback to row data
+          selectItem(itemBox, {
+            item_id: row.dataset.itemId,
+            name: row.dataset.itemName,
+            category: row.dataset.category,
+            unit: row.dataset.unit,
+            unit_cost: row.dataset.unitCost,
+            supplier_id: row.dataset.supplierId,
+            supplier_name: row.dataset.supplierName
+          });
+        }
       }
     }
   });
@@ -738,3 +775,34 @@ document.addEventListener('DOMContentLoaded', function() {
     loadItemsWithFilters(box);
   });
 });
+
+// Debug function to check item structure
+function debugItemStructure() {
+  console.log('=== DEBUG: Item Structure ===');
+  console.log('Total items in itemMap:', Object.keys(itemMap).length);
+  
+  // Group by item name
+  const itemsByName = {};
+  Object.values(itemMap).forEach(item => {
+    if (!itemsByName[item.name]) {
+      itemsByName[item.name] = [];
+    }
+    itemsByName[item.name].push({
+      supplier: item.supplier_name,
+      supplier_id: item.supplier_id,
+      unit_cost: item.unit_cost
+    });
+  });
+  
+  console.log('Items grouped by name:');
+  Object.keys(itemsByName).forEach(name => {
+    console.log(`  ${name}: ${itemsByName[name].length} suppliers`);
+    itemsByName[name].forEach(supplier => {
+      console.log(`    - ${supplier.supplier} (ID: ${supplier.supplier_id}) - $${supplier.unit_cost}`);
+    });
+  });
+  console.log('=== END DEBUG ===');
+}
+
+// Call debug on load
+setTimeout(debugItemStructure, 1000);

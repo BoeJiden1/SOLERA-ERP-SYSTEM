@@ -9,6 +9,7 @@ from ..models import (
 )
 from django.contrib import messages
 from django.db import models
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from io import BytesIO
 from django.core.files.base import ContentFile
@@ -963,6 +964,7 @@ def staff_dashboard(request):
 
     if employee:
         try:
+            branch = employee.branch
             branch_name = employee.branch.name
             print(f"DEBUG: Employee found: {employee.first_name} {employee.last_name}")
             print(f"DEBUG: Branch: {employee.branch.name} (ID: {employee.branch.branch_id})")
@@ -976,59 +978,131 @@ def staff_dashboard(request):
             categories = Category.objects.all()
             suppliers = Supplier.objects.filter(is_active=True)
 
-            # Get supplier items that this branch has purchased before
-            from django.db.models import Exists, OuterRef
-            
-            supplier_items = SupplierItem.objects.filter(
-                is_active=True,
-                supplier__is_active=True
-            ).annotate(
-                # Check if this item has been purchased by this branch before
-                has_branch_purchase=Exists(
-                    PurchaseOrderItem.objects.filter(
-                        purchase_order__branch=employee.branch,
-                        item_id=OuterRef('item_id'),
-                        purchase_order__supplier_id=OuterRef('supplier_id')
-                    )
-                )
-            ).filter(has_branch_purchase=True).select_related('item', 'item__category')
-            
-            print(f"DEBUG: Found {supplier_items.count()} supplier items purchased by this branch")
-            
-            # Format supplier items with stock information
+            # ============================================
+            # UPDATED: Get supplier items for requisition form
+            # USING EXACT SAME LOGIC AS INVENTORY_DASHBOARD
+            # ============================================
             supplier_items_data = []
-            for si in supplier_items:
-                # Get stock for this specific branch
-                try:
-                    inventory = Inventory.objects.get(
-                        item_id=si.item_id,
-                        branch=employee.branch
-                    )
-                    stock_on_hand = inventory.stock_on_hand
-                    stock_status = str(stock_on_hand)  # Show actual number
-                    print(f"DEBUG: Item {si.item_id} ({si.item.name}) has inventory: {stock_on_hand}")
-                except Inventory.DoesNotExist:
-                    stock_on_hand = 0
-                    stock_status = "No stock for this branch"
-                    print(f"DEBUG: Item {si.item_id} ({si.item.name}) has NO inventory record for this branch")
+            
+            print(f"DEBUG: Getting items for branch: {branch.name} (ID: {branch.branch_id})")
+            
+            # DIRECT SQL QUERY APPROACH (EXACT SAME AS INVENTORY_DASHBOARD)
+            from django.db import connection
+            
+            try:
+                with connection.cursor() as cursor:
+                    sql = """
+                        SELECT 
+                            s.supplier_id,
+                            s.name AS supplier_name,
+                            i.item_id,
+                            i.name AS item_name,
+                            i.unit,
+                            i.unit_cost AS item_unit_cost,
+                            c.name AS category_name,
+                            si.unit_cost AS supplier_unit_cost,
+                            si.lead_time_days,
+                            inv.stock_on_hand AS inventory_quantity,
+                            b.branch_id,
+                            b.name AS branch_name
+                        FROM main_supplier AS s
+                        JOIN main_supplieritem AS si 
+                            ON s.supplier_id = si.supplier_id
+                        JOIN main_item AS i 
+                            ON si.item_id = i.item_id
+                        LEFT JOIN main_category AS c 
+                            ON i.category_id = c.category_id
+                        JOIN main_inventory AS inv 
+                            ON inv.item_id = i.item_id
+                        JOIN main_branch AS b 
+                            ON inv.branch_id = b.branch_id
+                        WHERE b.branch_id = %s 
+                            AND si.is_active = TRUE 
+                            AND s.is_active = TRUE
+                            AND i.status = 'Approved'
+                        ORDER BY s.name, i.name
+                    """
+                    
+                    cursor.execute(sql, [branch.branch_id])
+                    rows = cursor.fetchall()
+                    
+                    print(f"DEBUG: SQL query returned {len(rows)} rows for staff dashboard")
+                    
+                    # Process each row
+                    for row in rows:
+                        (
+                            supplier_id, supplier_name, item_id, item_name, item_unit,
+                            item_unit_cost, category_name, supplier_unit_cost, lead_time_days,
+                            inventory_quantity, branch_id, branch_name
+                        ) = row
+                        
+                        # Use supplier unit cost if available, otherwise use item unit cost
+                        unit_cost = float(supplier_unit_cost or item_unit_cost or 0)
+                        
+                        supplier_items_data.append({
+                            'supplier_id': str(supplier_id),
+                            'item_id': str(item_id),
+                            'item__name': item_name,
+                            'item__unit': item_unit,
+                            'item__unit_cost': str(unit_cost),
+                            'item__category__name': category_name or 'Uncategorized',
+                            'supplier__name': supplier_name,
+                            'stock_on_hand': inventory_quantity,
+                            'stock_display': str(inventory_quantity),
+                            'has_inventory': inventory_quantity > 0,
+                            'has_supplier': True
+                        })
+                        
+            except Exception as e:
+                print(f"ERROR in SQL query (staff_dashboard): {e}")
+                # Fallback to Django ORM if SQL fails
+                print("Falling back to Django ORM query...")
                 
-                supplier_items_data.append({
-                    'supplier_id': si.supplier_id,
-                    'item_id': si.item_id,
-                    'item__name': si.item.name,
-                    'item__unit': si.item.unit,
-                    'item__unit_cost': str(si.unit_cost or si.item.unit_cost or 0),
-                    'item__category__name': si.item.category.name if si.item.category else '',
-                    'supplier__name': si.supplier.name if si.supplier else 'Unknown Supplier',
-                    'stock_on_hand': stock_on_hand,
-                    'stock_display': stock_status,
-                    'has_inventory': stock_on_hand > 0
-                })
-
+                # ORM equivalent of your SQL
+                supplier_items = SupplierItem.objects.filter(
+                    is_active=True,
+                    supplier__is_active=True,
+                    item__inventories__branch=branch,
+                    item__status="Approved"
+                ).select_related(
+                    'supplier', 'item', 'item__category'
+                ).prefetch_related(
+                    'item__inventories'
+                ).distinct().order_by('supplier__name', 'item__name')
+                
+                print(f"DEBUG: ORM query returned {supplier_items.count()} items")
+                
+                for si in supplier_items:
+                    # Get inventory for this specific branch
+                    inventory = Inventory.objects.filter(
+                        item=si.item,
+                        branch=branch
+                    ).first()
+                    
+                    stock_on_hand = inventory.stock_on_hand if inventory else 0
+                    
+                    # Use supplier unit cost if available, otherwise use item unit cost
+                    unit_cost = float(si.unit_cost or si.item.unit_cost or 0)
+                    
+                    supplier_items_data.append({
+                        'supplier_id': str(si.supplier_id),
+                        'item_id': str(si.item_id),
+                        'item__name': si.item.name,
+                        'item__unit': si.item.unit,
+                        'item__unit_cost': str(unit_cost),
+                        'item__category__name': si.item.category.name if si.item.category else 'Uncategorized',
+                        'supplier__name': si.supplier.name,
+                        'stock_on_hand': stock_on_hand,
+                        'stock_display': str(stock_on_hand),
+                        'has_inventory': stock_on_hand > 0,
+                        'has_supplier': True
+                    })
+            
             # Debug output
-            print(f"\nDEBUG: First 5 supplier items in data:")
+            print(f"\nDEBUG: Staff dashboard created {len(supplier_items_data)} supplier items entries")
+            print(f"DEBUG: Sample of first 5 items:")
             for i, item_data in enumerate(supplier_items_data[:5]):
-                print(f"  {i+1}. {item_data['item__name']}: stock_on_hand = {item_data['stock_on_hand']}, display = {item_data['stock_display']}")
+                print(f"  {i+1}. {item_data['item__name']} - Stock: {item_data['stock_on_hand']} - Supplier: {item_data['supplier__name']}")
 
             total_requests = Requisition.objects.filter(requested_by=employee).count()
             pending_requests = Requisition.objects.filter(requested_by=employee, status='Pending').count()
@@ -1092,6 +1166,7 @@ def inventory_dashboard(request):
             employee = Employee.objects.get(employee_id=employee_id)
             branch = employee.branch
             branch_name = branch.name
+            print(f"DEBUG: Employee branch: {branch.name} (ID: {branch.branch_id})")
         except Employee.DoesNotExist:
             employee_id = "Unknown"
 
@@ -1099,9 +1174,14 @@ def inventory_dashboard(request):
     suppliers = Supplier.objects.filter(is_active=True)
 
     # Stats - UPDATED to include incoming deliveries AND receiving inspection counts
-    total_items = Item.objects.filter(status="Approved").count()
+    # Get items that have inventory in this branch AND are approved
+    total_items = Item.objects.filter(
+        status="Approved",
+        inventories__branch=branch  # Filter by branch through inventory relationship
+    ).distinct().count()
 
     low_stock = Inventory.objects.filter(
+        branch=branch,  # Add branch filter
         stock_on_hand__lte=10,
         item__status="Approved"
     ).count()
@@ -1250,6 +1330,140 @@ def inventory_dashboard(request):
                 'has_forecast_data': requisitions.exists() and len(data) > 0 if 'data' in locals() else False
             })
 
+    # ============================================
+    # UPDATED: Get supplier items for requisition form
+    # Using the exact SQL logic you provided
+    # ============================================
+    supplier_items_data = []
+    supplier_items_json = "[]"  # Default empty JSON
+
+    if branch:
+        print(f"DEBUG: Getting items for branch: {branch.name} (ID: {branch.branch_id})")
+        
+        # DIRECT SQL QUERY APPROACH (Most accurate - matches your SQL exactly)
+        # This gets all items that have inventory in this branch AND have active suppliers
+        from django.db import connection
+        
+        try:
+            with connection.cursor() as cursor:
+                sql = """
+                    SELECT 
+                        s.supplier_id,
+                        s.name AS supplier_name,
+                        i.item_id,
+                        i.name AS item_name,
+                        i.unit,
+                        i.unit_cost AS item_unit_cost,
+                        c.name AS category_name,
+                        si.unit_cost AS supplier_unit_cost,
+                        si.lead_time_days,
+                        inv.stock_on_hand AS inventory_quantity,
+                        b.branch_id,
+                        b.name AS branch_name
+                    FROM main_supplier AS s
+                    JOIN main_supplieritem AS si 
+                        ON s.supplier_id = si.supplier_id
+                    JOIN main_item AS i 
+                        ON si.item_id = i.item_id
+                    LEFT JOIN main_category AS c 
+                        ON i.category_id = c.category_id
+                    JOIN main_inventory AS inv 
+                        ON inv.item_id = i.item_id
+                    JOIN main_branch AS b 
+                        ON inv.branch_id = b.branch_id
+                    WHERE b.branch_id = %s 
+                        AND si.is_active = TRUE 
+                        AND s.is_active = TRUE
+                        AND i.status = 'Approved'
+                    ORDER BY s.name, i.name
+                """
+                
+                cursor.execute(sql, [branch.branch_id])
+                rows = cursor.fetchall()
+                
+                print(f"DEBUG: SQL query returned {len(rows)} rows")
+                
+                # Process each row
+                for row in rows:
+                    (
+                        supplier_id, supplier_name, item_id, item_name, item_unit,
+                        item_unit_cost, category_name, supplier_unit_cost, lead_time_days,
+                        inventory_quantity, branch_id, branch_name
+                    ) = row
+                    
+                    # Use supplier unit cost if available, otherwise use item unit cost
+                    unit_cost = float(supplier_unit_cost or item_unit_cost or 0)
+                    
+                    supplier_items_data.append({
+                        'supplier_id': str(supplier_id),
+                        'item_id': str(item_id),
+                        'item__name': item_name,
+                        'item__unit': item_unit,
+                        'item__unit_cost': str(unit_cost),
+                        'item__category__name': category_name or 'Uncategorized',
+                        'supplier__name': supplier_name,
+                        'stock_on_hand': inventory_quantity,
+                        'stock_display': str(inventory_quantity),
+                        'has_inventory': inventory_quantity > 0,
+                        'has_supplier': True
+                    })
+                    
+        except Exception as e:
+            print(f"ERROR in SQL query: {e}")
+            # Fallback to Django ORM if SQL fails
+            print("Falling back to Django ORM query...")
+            
+            # ORM equivalent of your SQL
+            supplier_items = SupplierItem.objects.filter(
+                is_active=True,
+                supplier__is_active=True,
+                item__inventories__branch=branch,
+                item__status="Approved"
+            ).select_related(
+                'supplier', 'item', 'item__category'
+            ).prefetch_related(
+                'item__inventories'
+            ).distinct().order_by('supplier__name', 'item__name')
+            
+            print(f"DEBUG: ORM query returned {supplier_items.count()} items")
+            
+            for si in supplier_items:
+                # Get inventory for this specific branch
+                inventory = Inventory.objects.filter(
+                    item=si.item,
+                    branch=branch
+                ).first()
+                
+                stock_on_hand = inventory.stock_on_hand if inventory else 0
+                
+                # Use supplier unit cost if available, otherwise use item unit cost
+                unit_cost = float(si.unit_cost or si.item.unit_cost or 0)
+                
+                supplier_items_data.append({
+                    'supplier_id': str(si.supplier_id),
+                    'item_id': str(si.item_id),
+                    'item__name': si.item.name,
+                    'item__unit': si.item.unit,
+                    'item__unit_cost': str(unit_cost),
+                    'item__category__name': si.item.category.name if si.item.category else 'Uncategorized',
+                    'supplier__name': si.supplier.name,
+                    'stock_on_hand': stock_on_hand,
+                    'stock_display': str(stock_on_hand),
+                    'has_inventory': stock_on_hand > 0,
+                    'has_supplier': True
+                })
+        
+        # Debug output
+        print(f"\nDEBUG: Created {len(supplier_items_data)} supplier items entries")
+        print(f"DEBUG: First 5 items:")
+        for i, item_data in enumerate(supplier_items_data[:5]):
+            print(f"  {i+1}. {item_data['item__name']} - Supplier: {item_data['supplier__name']} - Stock: {item_data['stock_on_hand']}")
+        
+        # Convert to JSON string for template
+        import json
+        from django.core.serializers.json import DjangoJSONEncoder
+        supplier_items_json = json.dumps(supplier_items_data, cls=DjangoJSONEncoder)
+
     # Handle POST for new item creation
     if request.method == "POST":
         item_name = request.POST.get("item_name")
@@ -1328,6 +1542,10 @@ def inventory_dashboard(request):
         "employee": employee,
         "forecast_results": forecast_results,
         "forecast_days": 30,  # For display in template
+
+        # UPDATED: Supplier items for requisition form - Using SQL logic
+        "supplier_items": supplier_items_data,
+        "supplier_items_json": supplier_items_json,
 
         # Stats
         "total_items": total_items,

@@ -2,7 +2,7 @@ from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.utils import timezone
-from ..models import PurchaseOrder, DeliveryReceipt, Employee, POLog, ReceivingInspection, ReceivingInspectionItem, ReturnSlip, ReturnSlipItem, PurchaseOrderItem
+from ..models import PurchaseOrder, DeliveryReceipt, Employee, POLog, ReceivingInspection, ReceivingInspectionItem, ReturnSlip, ReturnSlipItem, PurchaseOrderItem, Requisition, Item, SupplierItem, RequisitionItem
 import json
 import logging
 
@@ -372,4 +372,211 @@ def submit_receiving_report(request, po_id):
         else:
             messages.error(request, error_msg)
     
+    return redirect('inventory_dashboard')
+
+def inventory_create_requisition(request):
+    """Create requisition specifically for inventory officers"""
+    if request.method == 'POST':
+        try:
+            # Get employee from session
+            employee_id = request.session.get('employee_id')
+            if not employee_id:
+                messages.error(request, 'Please log in to create a requisition.')
+                print("No employee ID in session. Redirecting to login.")
+                return redirect('login')
+                
+            employee = Employee.objects.get(employee_id=employee_id)
+            print(f"Inventory Officer: {employee.first_name} {employee.last_name} (ID: {employee_id})")
+
+            # Extract form data
+            title = request.POST.get('title', '').strip()
+            description = request.POST.get('description', '').strip()
+            priority_level = request.POST.get('priority_level', '').strip()
+            needed_by = request.POST.get('needed_by')
+            requisition_type = request.POST.get('type', 'IN')
+
+            print(f"Inventory Requisition Form Data - Title: {title}, Description: {description}, Priority: {priority_level}, Needed by: {needed_by}, Type: {requisition_type}")
+
+            # Validate required fields
+            if not title or not description or not needed_by or not priority_level:
+                messages.error(request, 'All required fields must be filled.')
+                print("Validation failed. Missing required fields.")
+                return redirect('inventory_dashboard')
+            
+            # Create Requisition record - REMOVE 'notes' parameter
+            requisition = Requisition.objects.create(
+                branch=employee.branch,
+                requested_by=employee,
+                title=title,
+                remarks=description,  # Use remarks instead of notes
+                priority_level=priority_level,
+                needed_by=needed_by,
+                requisition_type=requisition_type,
+                status='Pending',
+                created_at=timezone.now(),
+                total_cost=0.00,
+                # Remove the notes parameter - it doesn't exist in the model
+                # If you need to store this info, add it to remarks
+            )
+            print(f"Inventory Requisition created with ID: {requisition.requisition_id}")
+
+            # Extract item details
+            item_ids = request.POST.getlist('item_id[]')
+            quantities = request.POST.getlist('quantity[]')
+            specifications = request.POST.getlist('specifications[]')
+            unit_costs = request.POST.getlist('unit_cost[]')
+            supplier_ids = request.POST.getlist('supplier_id[]')
+
+            print(f"Inventory Items received: {item_ids}")
+            items_created = 0
+            total_cost = 0.0
+            
+            for i in range(len(item_ids)):
+                item_id = item_ids[i]
+                quantity = quantities[i] if i < len(quantities) else '0'
+                supplier_id = supplier_ids[i] if i < len(supplier_ids) else None
+
+                if not item_id or not quantity or int(quantity) <= 0:
+                    print(f"Skipping invalid item at index {i}: item_id={item_id}, quantity={quantity}")
+                    continue  # Skip invalid items
+
+                try:
+                    item = Item.objects.get(item_id=item_id)
+                    supplier = None
+                    unit_cost = float(item.unit_cost or 0)
+
+                    quantity_int = int(quantity)
+                    
+                    # DEBUG LOG
+                    print(f"INVENTORY DEBUG: Processing item {item.name} (ID: {item_id}), quantity: {quantity_int}, requisition type: {requisition_type}")
+                    
+                    # Stock validation - inventory officers have special consideration
+                    if requisition_type == 'OUT':  # Only check stock for Stock Out requisitions
+                        inventory = item.inventories.filter(branch=employee.branch).first()
+                        stock_on_hand = inventory.stock_on_hand if inventory else 0
+                        
+                        print(f"INVENTORY DEBUG: OUT requisition - checking stock. Stock on hand: {stock_on_hand}, requested: {quantity_int}")
+
+                        if quantity_int > stock_on_hand:
+                            # For inventory officers, we allow the request but add a warning
+                            messages.warning(
+                                request,
+                                f"⚠️ Inventory Alert: Requested {quantity_int} of {item.name} but only {stock_on_hand} available in inventory. The requisition will still be submitted for approval."
+                            )
+                            print(f"INVENTORY: Warning - requested {quantity_int}, stock {stock_on_hand} - but allowing submission")
+                        else:
+                            print(f"INVENTORY DEBUG: Stock check passed for OUT requisition")
+                    else:
+                        # For IN requisitions, no stock check needed
+                        print(f"INVENTORY DEBUG: IN requisition - no stock check needed for {item.name}")
+                    
+                    # Find supplier for this item
+                    if supplier_id:
+                        try:
+                            supplier_item = SupplierItem.objects.get(
+                                supplier_id=supplier_id,
+                                item=item,
+                                is_active=True
+                            )
+                            supplier = supplier_item.supplier
+                            unit_cost = float(supplier_item.unit_cost)
+                            print(f"INVENTORY DEBUG: Using specific supplier {supplier.name} for item {item.name}")
+                        except SupplierItem.DoesNotExist:
+                            print(f"INVENTORY: Supplier with ID {supplier_id} does not supply item '{item.name}' - looking for alternative")
+                            supplier_item = SupplierItem.objects.filter(item=item, is_active=True).first()
+                            if supplier_item:
+                                supplier = supplier_item.supplier
+                                unit_cost = float(supplier_item.unit_cost)
+                                print(f"INVENTORY DEBUG: Using alternative supplier {supplier.name}")
+                    else:
+                        # No specific supplier selected, find the first active supplier for this item
+                        supplier_item = SupplierItem.objects.filter(item=item, is_active=True).first()
+                        if supplier_item:
+                            supplier = supplier_item.supplier
+                            unit_cost = float(supplier_item.unit_cost)
+                            print(f"INVENTORY DEBUG: Using default supplier {supplier.name}")
+                        else:
+                            print(f"INVENTORY DEBUG: No active supplier found for item {item.name}")
+
+                    # Override unit cost if provided in form (optional)
+                    if i < len(unit_costs) and unit_costs[i]:
+                        try:
+                            unit_cost = float(unit_costs[i])
+                            print(f"INVENTORY DEBUG: Using form-provided unit cost: {unit_cost}")
+                        except ValueError:
+                            print(f"INVENTORY DEBUG: Invalid unit cost provided, using supplier/item unit cost")
+
+                    # Calculate item total
+                    item_total_cost = unit_cost * quantity_int
+                    total_cost += item_total_cost
+
+                    # Create RequisitionItem
+                    RequisitionItem.objects.create(
+                        requisition=requisition,
+                        item=item,
+                        supplier=supplier,
+                        quantity_requested=quantity_int,
+                        remarks=specifications[i] if i < len(specifications) else ''
+                    )
+
+                    print(f"INVENTORY: Added Item - ID: {item.item_id}, Name: {item.name}, Quantity: {quantity_int}, Supplier: {supplier.name if supplier else 'None'}, Unit cost: {unit_cost}, Total cost: {item_total_cost}")
+                    items_created += 1
+
+                except Item.DoesNotExist:
+                    messages.warning(request, f'Item with ID {item_id} not found.')
+                    print(f"INVENTORY: Item with ID {item_id} not found. Skipping.")
+                    continue
+                except ValueError as e:
+                    messages.warning(request, f'Invalid quantity for item: {e}')
+                    print(f"INVENTORY: Invalid quantity for item at index {i}: {e}")
+                    continue
+                except Exception as e:
+                    print(f"INVENTORY: Error processing item {item_id}: {str(e)}")
+                    continue
+            
+            # Check if any valid items were added
+            if items_created == 0:
+                requisition.delete()
+                messages.error(request, 'No valid items were added to the requisition.')
+                print("INVENTORY: No valid items were added. Requisition deleted.")
+                return redirect('inventory_dashboard')
+            
+            # Update total cost
+            requisition.total_cost = total_cost
+            requisition.save()
+            print(f"INVENTORY: Requisition total cost updated: {total_cost}")
+            print(f"INVENTORY: Requisition type: {requisition_type}")
+            print(f"INVENTORY: Total items created: {items_created}")
+
+            # Add the note to remarks instead
+            original_remarks = requisition.remarks
+            requisition.remarks = f"{original_remarks}\n\n[Created by Inventory Officer from inventory dashboard]"
+            requisition.save()
+
+            # Log activity for inventory officer
+            from ..models import Activity
+            Activity.objects.create(
+                actor_employee=employee,
+                verb="Created",
+                description=f"Inventory Officer {employee.first_name} {employee.last_name} created requisition #{requisition.requisition_id} with {items_created} items"
+            )
+
+            messages.success(
+                request,
+                f'✅ Inventory Requisition #{requisition.requisition_id} submitted successfully with {items_created} items! Total cost: ${total_cost:.2f}'
+            )
+            print(f"INVENTORY: Requisition #{requisition.requisition_id} successfully submitted with {items_created} items.")
+            return redirect('inventory_dashboard')
+        
+        except Employee.DoesNotExist:
+            messages.error(request, 'Employee profile not found.')
+            print("INVENTORY: Employee profile not found. Redirecting to login.")
+            return redirect('login')
+        except Exception as e:
+            logger.error(f"INVENTORY: Error creating requisition: {str(e)}", exc_info=True)
+            messages.error(request, f'Error creating requisition: {str(e)}')
+            print(f"INVENTORY: Error creating requisition: {str(e)}")
+            return redirect('inventory_dashboard')
+    
+    # If not POST, redirect to inventory dashboard
     return redirect('inventory_dashboard')

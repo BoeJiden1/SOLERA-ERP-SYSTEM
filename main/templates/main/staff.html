@@ -1220,6 +1220,12 @@
       
       var docDateField = document.getElementById('doc_date');
       if(docDateField) docDateField.value = dateStr;
+      
+      // Set min date for needed_by field
+      const neededByField = document.querySelector('input[name="needed_by"]');
+      if (neededByField) {
+        neededByField.min = dateStr;
+      }
     });
 
     // Modal functionality - keep only basic modal handling
@@ -1244,6 +1250,48 @@
 
     confirmBtn?.addEventListener('click', function() {
       document.getElementById('requisitionForm').submit();
+    });
+    
+    // Date validation before form submission
+    document.addEventListener('DOMContentLoaded', function() {
+      const requisitionForm = document.getElementById('requisitionForm');
+      if (requisitionForm) {
+        requisitionForm.addEventListener('submit', function(e) {
+          // Validate date needed field
+          const neededByInput = document.querySelector('input[name="needed_by"]');
+          if (neededByInput && neededByInput.value) {
+            const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+            
+            if (!dateRegex.test(neededByInput.value)) {
+              alert('Please enter a valid date in YYYY-MM-DD format (e.g., 2025-12-31).');
+              e.preventDefault();
+              neededByInput.focus();
+              return false;
+            }
+            
+            // Check if date is valid
+            const date = new Date(neededByInput.value);
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            
+            if (isNaN(date.getTime())) {
+              alert('Invalid date. Please enter a valid date.');
+              e.preventDefault();
+              neededByInput.focus();
+              return false;
+            }
+            
+            // Check if date is in the future
+            if (date < today) {
+              if (!confirm('The selected date is in the past. Do you want to continue?')) {
+                e.preventDefault();
+                neededByInput.focus();
+                return false;
+              }
+            }
+          }
+        });
+      }
     });
   </script>
 </body>
