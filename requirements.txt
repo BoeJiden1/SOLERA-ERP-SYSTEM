@@ -1,0 +1,5 @@
+Django>=5.1.7
+pandas
+scikit-learn
+reportlab
+Pillow
